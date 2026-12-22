@@ -8,11 +8,11 @@ set -euo pipefail
 APP_NAME="RustTop"
 BINARY="rust_top"
 BUNDLE_ID="io.github.sudoshi.RustTop"
-VERSION="0.2.0"
 MIN_MACOS="12.0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
+VERSION="$(grep '^version' "$REPO/Cargo.toml" | head -1 | sed 's/.*"\(.*\)"/\1/')"
 
 APP="$REPO/$APP_NAME.app"
 CONTENTS="$APP/Contents"

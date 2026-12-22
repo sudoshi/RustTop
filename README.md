@@ -30,7 +30,7 @@ The default dashboard is designed for real-time triage: large speedometer gauges
 
 ## Current Release
 
-The current release target is `v0.2.5`.
+The current release target is `v0.3.0`.
 
 Release builds are produced by GitHub Actions from tags matching `v*`:
 
@@ -51,10 +51,12 @@ Release builds are produced by GitHub Actions from tags matching `v*`:
 - **Sensors** - Thermal readings from `sysinfo::Components` are available in the right-side Sensors view.
 - **Processes** - Sortable process table with filter input, match highlighting, saved filters, tree/detail modes, configurable signal actions, keyboard navigation, persisted column presets, and virtualized scrolling for large hosts.
 - **Processes/Sensors Toggle** - The right rail can switch between the process table and sensors, keeping the primary dashboard dense without hiding disk or network panels.
+- **Panel Controls** - Contract, maximize, or dock individual panels; the remaining panels reflow to fill the space, and docked panels keep live readings in a dock bar.
+- **Glass Appearance** - Charcoal glass surfaces with selectable themes, a transparency toggle, and adjustable opacity.
 - **Settings + Layouts** - In-app settings strip for layout presets, compact mode, theme cycling, alert enablement, and process-table column presets.
 - **History, Alerts, and Exports** - Persistent JSONL history, sustained-threshold alert evaluation, JSON/CSV snapshots, and incident bundle export for scripts, reports, and troubleshooting.
 - **Optional Local API** - Default-off HTTP API with versioned JSON snapshots, active alerts, health checks, and Prometheus text metrics. Loopback is the safe default; non-loopback binds require a bearer token.
-- **Adaptive Desktop Layout** - Panels use proportional sizing, rounded containers, and a compact 1200x800 default window with an 800x500 minimum.
+- **Adaptive Desktop Layout** - Panels use proportional sizing, rounded containers, and a compact 1200x800 default window with an 800x500 minimum. Column split (50/50, 65/35, 35/65) and window size are remembered between sessions.
 - **Keyboard Workflow** - Common process and layout operations are available without leaving the keyboard.
 
 ## Installation
@@ -198,6 +200,9 @@ curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/metrics
 | `l` | Cycle layout preset |
 | `m` | Toggle compact mode |
 | `g` | Cycle theme |
+| `[` / `]` | Decrease or increase window opacity |
+| `{` / `}` | Cycle column split ratio |
+| `0` | Restore all contracted or docked panels |
 | `F1` - `F5` | Sort process table |
 | `Tab` | Reverse process sort direction |
 
@@ -364,9 +369,9 @@ cargo deb --no-build
 Cut a release:
 
 ```bash
-git tag -a v0.2.5 -m "Release v0.2.5"
+git tag -a v0.3.0 -m "Release v0.3.0"
 git push origin main
-git push origin v0.2.5
+git push origin v0.3.0
 ```
 
 Pushing the tag starts `.github/workflows/release.yml`, which builds platform artifacts and creates the GitHub release.
