@@ -117,6 +117,7 @@ fn main() -> iced::Result {
             runtime.window.min_width,
             runtime.window.min_height,
         )),
+        transparent: runtime.transparent_background,
         platform_specific: platform_specific_window_settings(),
         ..Default::default()
     };
@@ -125,6 +126,7 @@ fn main() -> iced::Result {
     iced::application("RustTop — System Monitor", RustTop::update, RustTop::view)
         .subscription(RustTop::subscription)
         .theme(RustTop::theme)
+        .style(RustTop::style)
         .settings(Settings {
             id: Some("rust_top".to_string()),
             ..Settings::default()
@@ -145,7 +147,15 @@ fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
+    window::settings::PlatformSpecific {
+        titlebar_transparent: true,
+        ..Default::default()
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific::default()
 }

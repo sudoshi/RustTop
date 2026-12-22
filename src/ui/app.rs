@@ -1,30 +1,40 @@
 use std::time::Instant;
 
+use iced::font::{Font, Weight};
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::scrollable::{self, AbsoluteOffset};
-use iced::widget::{button, column, container, row, text, text_input, Column};
-use iced::{Element, Length, Padding, Subscription, Theme};
+use iced::widget::{button, column, container, row, text, text_input, Column, Row};
+use iced::{Color, Element, Length, Padding, Subscription, Theme};
 
 use crate::alerts::{Alert, AlertEngine};
-use crate::config::{LayoutPreset, RuntimeOptions};
+use crate::config::{
+    LayoutPreset, PanelId, RuntimeOptions, MAX_WINDOW_OPACITY, MIN_WINDOW_OPACITY,
+};
 use crate::export::{append_history_snapshot, history_path, SystemSnapshot};
 use crate::metrics::memory::MemoryMetrics;
+use crate::metrics::network::NetworkMetrics;
 use crate::metrics::process::{ProcessSignal, SortField};
 use crate::metrics::SystemMetrics;
-use crate::theme;
-use crate::theme::colors;
+use crate::theme::glass::{
+    glass_button_style, glass_keycap_style, window_backdrop_style, CARD_RADIUS,
+};
+use crate::theme::{self, GlassPalette};
 use crate::ui::widgets::{
-    cpu_cores::{cpu_cores_preferred_height, cpu_cores_view},
-    disk_bar::disk_view,
-    gpu_view::gpu_panel_view,
-    graph::{graph_view, graph_view_sized_value_under_label},
-    header::header_view,
-    network_view::network_view,
-    power_sensors::sensors_panel_view,
-    process_table::{
-        process_table_view, ProcessTableViewOptions, PROCESS_ROW_HEIGHT, PROCESS_TABLE_SCROLL_ID,
+    cpu_cores::{cpu_cores_body, cpu_cores_preferred_height},
+    disk_bar::{disk_body, disk_summary},
+    gpu_view::{
+        gpu_header_badges, gpu_panel_body, gpu_panel_summary, gpu_panel_title, gpu_vendor_accent,
     },
-    utilization_gauges::utilization_gauges_view,
+    graph::graph_body_view,
+    header::header_view,
+    liquid_glass::liquid_glass,
+    network_view::{network_body, network_rate_pills},
+    panel::{dock_bar_view, glass_panel_frame, DockItem, PanelChrome},
+    power_sensors::sensors_panel_body,
+    process_table::{
+        process_table_body, ProcessTableViewOptions, PROCESS_ROW_HEIGHT, PROCESS_TABLE_SCROLL_ID,
+    },
+    utilization_gauges::utilization_gauges_body,
 };
 
 const FILTER_INPUT_ID: &str = "process_filter";
@@ -35,14 +45,25 @@ pub enum Message {
     SortBy(SortField),
     FilterChanged(String),
     ApplySavedFilter(String),
+    SelectProcess(usize),
     KeyPressed(KeyAction),
     ProcessTableScrolled { offset_y: f32, viewport_height: f32 },
     ToggleSettings,
     ApplyLayoutPreset(LayoutPreset),
     ToggleCompactMode,
     CycleTheme,
+    ToggleTransparency,
+    AdjustOpacity(f32),
     ToggleAlerts,
+    ToggleTreeMode,
+    ToggleProcessDetails,
     SetRightPanel(RightPanelView),
+    ToggleContractPanel(PanelId),
+    ToggleFocusPanel(PanelId),
+    DockPanel(PanelId),
+    UndockPanel(PanelId),
+    RestoreAllPanels,
+    CycleSplitRatio,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +86,9 @@ pub enum KeyAction {
     CycleLayoutPreset,
     ToggleCompactMode,
     CycleTheme,
+    AdjustOpacity(f32),
+    CycleSplitRatio,
+    RestoreAllPanels,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +109,7 @@ pub struct RustTop {
     process_viewport_height: f32,
     show_settings: bool,
     right_panel: RightPanelView,
+    focused_panel: Option<PanelId>,
     last_history_write: Option<Instant>,
     alert_engine: AlertEngine,
     active_alerts: Vec<Alert>,
@@ -110,10 +135,45 @@ impl RustTop {
             process_viewport_height: 0.0,
             show_settings: false,
             right_panel: RightPanelView::Processes,
+            focused_panel: None,
             last_history_write: None,
             alert_engine: AlertEngine::new(),
             active_alerts: Vec::new(),
         }
+    }
+
+    fn palette(&self) -> GlassPalette {
+        GlassPalette::from_theme(
+            &self.settings.theme,
+            self.settings.transparent_background,
+            self.settings.window_opacity,
+        )
+    }
+
+    fn is_contracted(&self, id: PanelId) -> bool {
+        self.settings.contracted_panels.contains(&id)
+    }
+
+    fn is_docked(&self, id: PanelId) -> bool {
+        self.settings.docked_panels.contains(&id)
+    }
+
+    fn is_panel_enabled(&self, id: PanelId) -> bool {
+        match id {
+            PanelId::Load => {
+                self.settings.panels.cpu || self.settings.panels.gpu || self.settings.panels.memory
+            }
+            PanelId::Cpu | PanelId::Cores => self.settings.panels.cpu,
+            PanelId::Gpu => self.settings.panels.gpu,
+            PanelId::Network => self.settings.panels.network,
+            PanelId::Memory => self.settings.panels.memory,
+            PanelId::Storage => self.settings.panels.disk,
+            PanelId::Workspace => self.effective_right_panel().is_some(),
+        }
+    }
+
+    fn is_panel_visible(&self, id: PanelId) -> bool {
+        self.is_panel_enabled(id) && !self.is_docked(id)
     }
 
     pub fn update(&mut self, message: Message) -> iced::Task<Message> {
@@ -157,6 +217,12 @@ impl RustTop {
                 self.pending_kill_pid = None;
                 return self.reset_process_scroll();
             }
+            Message::SelectProcess(index) => {
+                if index < self.visible_process_count() {
+                    self.selected_process = Some(index);
+                    self.pending_kill_pid = None;
+                }
+            }
             Message::KeyPressed(action) => {
                 return self.handle_key_action(action);
             }
@@ -179,11 +245,52 @@ impl RustTop {
             Message::CycleTheme => {
                 self.cycle_theme();
             }
+            Message::ToggleTransparency => {
+                self.toggle_transparency();
+            }
+            Message::AdjustOpacity(delta) => {
+                self.adjust_opacity(delta);
+            }
             Message::ToggleAlerts => {
                 self.toggle_alerts();
             }
+            Message::ToggleTreeMode => {
+                self.metrics.processes.toggle_tree_mode();
+                self.selected_process = None;
+                self.pending_kill_pid = None;
+                return self.reset_process_scroll();
+            }
+            Message::ToggleProcessDetails => {
+                self.show_process_details = !self.show_process_details;
+                self.pending_kill_pid = None;
+            }
             Message::SetRightPanel(panel) => {
                 self.right_panel = panel;
+            }
+            Message::ToggleContractPanel(id) => {
+                self.toggle_contract_panel(id);
+            }
+            Message::ToggleFocusPanel(id) => {
+                if self.focused_panel == Some(id) {
+                    self.focused_panel = None;
+                } else {
+                    self.settings.docked_panels.retain(|&p| p != id);
+                    self.settings.contracted_panels.retain(|&p| p != id);
+                    self.focused_panel = Some(id);
+                    self.sync_panel_layout_config();
+                }
+            }
+            Message::DockPanel(id) => {
+                self.dock_panel(id);
+            }
+            Message::UndockPanel(id) => {
+                self.undock_panel(id);
+            }
+            Message::RestoreAllPanels => {
+                self.restore_all_panels();
+            }
+            Message::CycleSplitRatio => {
+                self.cycle_split_ratio();
             }
         }
         iced::Task::none()
@@ -198,9 +305,13 @@ impl RustTop {
                 return text_input::focus(text_input::Id::new(FILTER_INPUT_ID));
             }
             KeyAction::Escape => {
-                self.metrics.processes.filter.clear();
-                self.selected_process = None;
-                self.pending_kill_pid = None;
+                if self.focused_panel.is_some() {
+                    self.focused_panel = None;
+                } else {
+                    self.metrics.processes.filter.clear();
+                    self.selected_process = None;
+                    self.pending_kill_pid = None;
+                }
             }
             KeyAction::SelectUp => {
                 let count = self.visible_process_count();
@@ -297,8 +408,67 @@ impl RustTop {
             KeyAction::CycleTheme => {
                 self.cycle_theme();
             }
+            KeyAction::AdjustOpacity(delta) => {
+                self.adjust_opacity(delta);
+            }
+            KeyAction::CycleSplitRatio => {
+                self.cycle_split_ratio();
+            }
+            KeyAction::RestoreAllPanels => {
+                self.restore_all_panels();
+            }
         }
         iced::Task::none()
+    }
+
+    fn toggle_contract_panel(&mut self, id: PanelId) {
+        if let Some(pos) = self
+            .settings
+            .contracted_panels
+            .iter()
+            .position(|&p| p == id)
+        {
+            self.settings.contracted_panels.remove(pos);
+        } else {
+            self.settings.contracted_panels.push(id);
+        }
+        self.sync_panel_layout_config();
+    }
+
+    fn dock_panel(&mut self, id: PanelId) {
+        if self.focused_panel == Some(id) {
+            self.focused_panel = None;
+        }
+        self.settings.contracted_panels.retain(|&p| p != id);
+        if !self.settings.docked_panels.contains(&id) {
+            self.settings.docked_panels.push(id);
+        }
+        self.sync_panel_layout_config();
+    }
+
+    fn undock_panel(&mut self, id: PanelId) {
+        self.settings.docked_panels.retain(|&p| p != id);
+        self.settings.contracted_panels.retain(|&p| p != id);
+        self.sync_panel_layout_config();
+    }
+
+    fn restore_all_panels(&mut self) {
+        self.focused_panel = None;
+        self.settings.docked_panels.clear();
+        self.settings.contracted_panels.clear();
+        self.sync_panel_layout_config();
+    }
+
+    fn cycle_split_ratio(&mut self) {
+        self.settings.split_ratio = self.settings.split_ratio.next();
+        self.settings.config.appearance.split_ratio = self.settings.split_ratio;
+        self.persist_config();
+    }
+
+    fn sync_panel_layout_config(&mut self) {
+        self.settings.config.appearance.contracted_panels = self.settings.contracted_panels.clone();
+        self.settings.config.appearance.docked_panels = self.settings.docked_panels.clone();
+        self.persist_config();
     }
 
     fn visible_process_count(&self) -> usize {
@@ -447,6 +617,7 @@ impl RustTop {
             self.settings.panels.gpu = false;
         }
         self.settings.config.appearance.layout_preset = preset.config_value().to_string();
+        self.focused_panel = None;
         self.pending_kill_pid = None;
         self.persist_config();
     }
@@ -461,6 +632,22 @@ impl RustTop {
     fn cycle_theme(&mut self) {
         self.settings.theme = theme::next_theme(&self.settings.theme).to_string();
         self.settings.config.appearance.theme = self.settings.theme.clone();
+        self.persist_config();
+    }
+
+    fn toggle_transparency(&mut self) {
+        self.settings.transparent_background = !self.settings.transparent_background;
+        self.settings.config.appearance.transparent_background =
+            self.settings.transparent_background;
+        self.persist_config();
+    }
+
+    fn adjust_opacity(&mut self, delta: f32) {
+        let updated =
+            (self.settings.window_opacity + delta).clamp(MIN_WINDOW_OPACITY, MAX_WINDOW_OPACITY);
+        let rounded = (updated * 100.0).round() / 100.0;
+        self.settings.window_opacity = rounded;
+        self.settings.config.appearance.window_opacity = rounded;
         self.persist_config();
     }
 
@@ -506,260 +693,601 @@ impl RustTop {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    fn build_panel<'a>(
+        &'a self,
+        id: PanelId,
+        palette: GlassPalette,
+        focused: bool,
+    ) -> Element<'a, Message> {
         let m = &self.metrics;
-        let panel_spacing = if self.settings.compact_mode { 4 } else { 8 };
-        let main_padding = if self.settings.compact_mode {
-            Padding::from([4, 8])
-        } else {
-            Padding::from([8, 12])
-        };
+        let contracted = self.is_contracted(id);
 
-        // Header bar
-        let header = header_view(m);
-
-        let cpu_history = m.cpu.history.values();
-        let mem_history = m.memory.mem_history.values();
-
-        let cpu_graph = graph_view(
-            &cpu_history,
-            100.0,
-            colors::CPU_COLOR,
-            &format!("CPU — {}", m.cpu.brand),
-            &format!("{:.1}%", m.cpu.global_usage),
-        );
-
-        // Memory graph
-        let mem_graph = graph_view_sized_value_under_label(
-            &mem_history,
-            100.0,
-            colors::MEM_COLOR,
-            "System Memory",
-            &format!(
-                "{:.1}% — {} / {}",
-                m.memory.mem_usage_percent,
-                MemoryMetrics::format_bytes(m.memory.used_mem),
-                MemoryMetrics::format_bytes(m.memory.total_mem),
-            ),
-            if self.settings.compact_mode {
-                96.0
-            } else {
-                112.0
-            },
-        );
-
-        // Per-core CPU view with btop-style dots
-        let cores_view = cpu_cores_view(&m.cpu);
-        let cores_height = cpu_cores_preferred_height(&m.cpu);
-
-        // GPU panel
-        let gpu_panel = gpu_panel_view(&m.gpu);
-
-        // Network + metrics row
-        let net_view = network_view(&m.network);
-        let disks = disk_view(&m.disk);
-
-        let mut left_panel = Column::new()
-            .spacing(panel_spacing)
-            .width(Length::FillPortion(1))
-            .height(Length::Fill);
-
-        if self.settings.panels.cpu || self.settings.panels.gpu || self.settings.panels.memory {
-            left_panel = left_panel.push(utilization_gauges_view(
-                &m.cpu,
-                &m.gpu,
-                &m.memory,
-                self.settings.panels.cpu,
-                self.settings.panels.gpu,
-                self.settings.panels.memory,
-            ));
-        }
-
-        if self.settings.panels.cpu {
-            left_panel = left_panel
-                .push(
-                    container(cpu_graph)
-                        .width(Length::Fill)
-                        .height(Length::FillPortion(2)),
-                )
-                .push(
-                    container(cores_view)
-                        .width(Length::Fill)
-                        .height(Length::Fixed(cores_height)),
+        match id {
+            PanelId::Load => {
+                let body = utilization_gauges_body(
+                    &m.cpu,
+                    &m.gpu,
+                    &m.memory,
+                    self.settings.panels.cpu,
+                    self.settings.panels.gpu,
+                    self.settings.panels.memory,
+                    palette,
                 );
-        }
-
-        if self.settings.panels.gpu {
-            left_panel = left_panel.push(
-                container(gpu_panel)
-                    .width(Length::Fill)
-                    .height(Length::FillPortion(2)),
-            );
-        }
-
-        let mut bottom_row = row![].spacing(panel_spacing).height(Length::FillPortion(6));
-        let mut has_bottom_content = false;
-
-        let mut support_column = Column::new()
-            .spacing(panel_spacing)
-            .width(Length::FillPortion(1))
-            .height(Length::Fill);
-        let mut has_support_column = false;
-
-        if self.settings.panels.network {
-            support_column =
-                support_column.push(container(net_view).width(Length::Fill).height(Length::Fill));
-            has_support_column = true;
-        }
-        if has_support_column {
-            bottom_row = bottom_row.push(support_column);
-            has_bottom_content = true;
-        }
-
-        let mut metrics_column = Column::new()
-            .spacing(panel_spacing)
-            .width(Length::FillPortion(1))
-            .height(Length::Fill);
-        let mut has_metrics_column = false;
-
-        if self.settings.panels.memory {
-            metrics_column = metrics_column.push(mem_graph);
-            has_metrics_column = true;
-        }
-        if self.settings.panels.disk {
-            metrics_column = metrics_column.push(disks);
-            has_metrics_column = true;
-        }
-        if has_metrics_column {
-            bottom_row = bottom_row.push(metrics_column);
-            has_bottom_content = true;
-        }
-        if has_bottom_content {
-            left_panel = left_panel.push(bottom_row);
-        }
-
-        // Help bar
-        let help_bar = container(
-            row![
-                help_key("q", "Quit"),
-                help_key(",", "Settings"),
-                help_key("/", "Filter"),
-                help_key("Esc", "Clear"),
-                help_key("\u{2191}\u{2193}", "Select"),
-                help_key("Del", "Kill"),
-                help_key("s", self.selected_signal.label()),
-                help_key("f", "Saved"),
-                help_key("w", "Save"),
-                help_key("c", self.settings.process_columns.label()),
-                help_key("l", self.settings.layout_preset.label()),
-                help_key(
-                    "m",
-                    if self.settings.compact_mode {
-                        "Dense"
-                    } else {
-                        "Roomy"
-                    }
-                ),
-                help_key("Enter", "Details"),
-                help_key("t", "Tree"),
-                help_key("F1-F5", "Sort"),
-                help_key("Tab", "Reverse"),
-            ]
-            .spacing(16)
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding::from([4, 12]))
-        .width(Length::Fill)
-        .style(|_theme: &Theme| container::Style {
-            background: Some(colors::SURFACE.into()),
-            border: iced::Border {
-                color: colors::SURFACE_BORDER,
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        });
-
-        // Main layout
-        let main_content = container({
-            let mut main_row = row![left_panel].spacing(panel_spacing);
-            if let Some(right_panel) = self.right_panel(m, panel_spacing) {
-                main_row = main_row.push(right_panel);
+                let summary = if contracted {
+                    Some(format!(
+                        "CPU {:.0}% • RAM {:.0}%",
+                        m.cpu.global_usage, m.memory.mem_usage_percent
+                    ))
+                } else {
+                    None
+                };
+                glass_panel_frame(
+                    PanelChrome {
+                        id,
+                        title: "System Load".to_string(),
+                        accent: palette.accent_cyan,
+                        summary,
+                        extra_header: None,
+                        contracted,
+                        focused,
+                        palette,
+                    },
+                    body,
+                )
             }
-            main_row
-        })
-        .padding(main_padding)
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-        let mut content = Column::new().spacing(0).push(header);
-        if self.show_settings {
-            content = content.push(crate::ui::widgets::settings_panel::settings_panel_view(
-                &self.settings,
-            ));
+            PanelId::Cpu => {
+                let cpu_history = m.cpu.history.values();
+                let body = graph_body_view(&cpu_history, 100.0, palette.cpu_color, palette);
+                glass_panel_frame(
+                    PanelChrome {
+                        id,
+                        title: format!("CPU — {}", m.cpu.brand),
+                        accent: palette.cpu_color,
+                        summary: Some(format!("{:.1}%", m.cpu.global_usage)),
+                        extra_header: None,
+                        contracted,
+                        focused,
+                        palette,
+                    },
+                    body,
+                )
+            }
+            PanelId::Cores => {
+                let peak = m.cpu.per_core_usage.iter().copied().fold(0.0_f32, f32::max);
+                let body = cpu_cores_body(&m.cpu, palette);
+                glass_panel_frame(
+                    PanelChrome {
+                        id,
+                        title: format!("CPU Cores ({})", m.cpu.core_count),
+                        accent: palette.cpu_color,
+                        summary: Some(format!(
+                            "Avg {:.0}% • Peak {:.0}%",
+                            m.cpu.global_usage, peak
+                        )),
+                        extra_header: None,
+                        contracted,
+                        focused,
+                        palette,
+                    },
+                    body,
+                )
+            }
+            PanelId::Gpu => {
+                let accent = gpu_vendor_accent(&m.gpu, palette);
+                let body = gpu_panel_body(&m.gpu, palette);
+                glass_panel_frame(
+                    PanelChrome {
+                        id,
+                        title: gpu_panel_title(&m.gpu),
+                        accent,
+                        summary: if contracted {
+                            Some(gpu_panel_summary(&m.gpu))
+                        } else {
+                            None
+                        },
+                        extra_header: gpu_header_badges(&m.gpu, palette),
+                        contracted,
+                        focused,
+                        palette,
+                    },
+                    body,
+                )
+            }
+            PanelId::Network => {
+                let body = network_body(&m.network, palette, focused);
+                glass_panel_frame(
+                    PanelChrome {
+                        id,
+                        title: "Net".to_string(),
+                        accent: palette.net_rx_color,
+                        summary: None,
+                        extra_header: Some(network_rate_pills(&m.network, palette)),
+                        contracted,
+                        focused,
+                        palette,
+                    },
+                    body,
+                )
+            }
+            PanelId::Memory => {
+                let mem_history = m.memory.mem_history.values();
+                let body = graph_body_view(&mem_history, 100.0, palette.mem_color, palette);
+                let summary = if focused || contracted {
+                    format!(
+                        "{:.0}% • {} / {}",
+                        m.memory.mem_usage_percent,
+                        MemoryMetrics::format_bytes(m.memory.used_mem),
+                        MemoryMetrics::format_bytes(m.memory.total_mem),
+                    )
+                } else {
+                    format!(
+                        "{:.0}% • {}",
+                        m.memory.mem_usage_percent,
+                        MemoryMetrics::format_bytes(m.memory.used_mem),
+                    )
+                };
+                glass_panel_frame(
+                    PanelChrome {
+                        id,
+                        title: "Memory".to_string(),
+                        accent: palette.mem_color,
+                        summary: Some(summary),
+                        extra_header: None,
+                        contracted,
+                        focused,
+                        palette,
+                    },
+                    body,
+                )
+            }
+            PanelId::Storage => {
+                let body = disk_body(&m.disk, palette);
+                glass_panel_frame(
+                    PanelChrome {
+                        id,
+                        title: "Storage".to_string(),
+                        accent: palette.accent_orange,
+                        summary: Some(disk_summary(&m.disk)),
+                        extra_header: None,
+                        contracted,
+                        focused,
+                        palette,
+                    },
+                    body,
+                )
+            }
+            PanelId::Workspace => self.build_workspace_panel(palette, focused),
         }
-        content = content.push(main_content).push(help_bar);
-
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|_theme: &Theme| container::Style {
-                background: Some(colors::BACKGROUND.into()),
-                ..Default::default()
-            })
-            .into()
     }
 
-    fn right_panel<'a>(
+    fn build_workspace_panel<'a>(
         &'a self,
-        m: &'a SystemMetrics,
-        panel_spacing: u16,
-    ) -> Option<Element<'a, Message>> {
-        let active_panel = self.effective_right_panel()?;
+        palette: GlassPalette,
+        focused: bool,
+    ) -> Element<'a, Message> {
+        let m = &self.metrics;
+        let active_panel = self
+            .effective_right_panel()
+            .unwrap_or(RightPanelView::Processes);
+        let contracted = self.is_contracted(PanelId::Workspace);
 
-        let mut tabs = row![].spacing(6).align_y(iced::Alignment::Center);
+        let mut tabs = Row::new().spacing(5).align_y(iced::Alignment::Center);
         if self.settings.panels.processes {
             tabs = tabs.push(right_panel_tab(
-                "Processes",
+                format!("Processes ({})", m.processes.total_count),
                 RightPanelView::Processes,
                 active_panel,
+                palette,
             ));
         }
         if self.settings.panels.sensors {
             tabs = tabs.push(right_panel_tab(
-                "Sensors",
+                format!("Sensors ({})", m.sensors.components.len()),
                 RightPanelView::Sensors,
                 active_panel,
+                palette,
             ));
         }
 
-        let body = match active_panel {
-            RightPanelView::Processes => process_table_view(
-                &m.processes,
-                ProcessTableViewOptions {
-                    selected: self.selected_process,
-                    pending_kill_pid: self.pending_kill_pid,
-                    pending_signal_label: self.selected_signal.label(),
-                    saved_filters: &self.settings.config.process_table.saved_filters,
-                    columns: &self.settings.process_columns,
-                    scroll_y: self.process_scroll_y,
-                    viewport_height: self.process_viewport_height,
-                    show_details: self.show_process_details,
+        let (title, accent, summary, body) = match active_panel {
+            RightPanelView::Processes => (
+                if m.processes.tree_mode {
+                    "Tasks • Tree".to_string()
+                } else {
+                    "Tasks".to_string()
                 },
+                palette.accent_blue,
+                if contracted {
+                    Some(format!(
+                        "{} total • {} run",
+                        m.processes.total_count, m.processes.running_count
+                    ))
+                } else {
+                    None
+                },
+                process_table_body(
+                    &m.processes,
+                    ProcessTableViewOptions {
+                        selected: self.selected_process,
+                        pending_kill_pid: self.pending_kill_pid,
+                        pending_signal_label: self.selected_signal.label(),
+                        saved_filters: &self.settings.config.process_table.saved_filters,
+                        columns: &self.settings.process_columns,
+                        scroll_y: self.process_scroll_y,
+                        viewport_height: self.process_viewport_height,
+                        show_details: self.show_process_details,
+                        palette,
+                    },
+                ),
             ),
-            RightPanelView::Sensors => sensors_panel_view(&m.sensors),
+            RightPanelView::Sensors => (
+                "Thermal".to_string(),
+                palette.accent_yellow,
+                m.sensors
+                    .highest_temperature()
+                    .map(|v| format!("{v:.0}°C max")),
+                sensors_panel_body(&m.sensors, palette),
+            ),
         };
 
-        Some(
-            container(
-                column![tabs, body]
-                    .spacing(panel_spacing)
-                    .height(Length::Fill),
-            )
-            .width(Length::FillPortion(1))
-            .height(Length::Fill)
-            .into(),
+        glass_panel_frame(
+            PanelChrome {
+                id: PanelId::Workspace,
+                title,
+                accent,
+                summary,
+                extra_header: Some(tabs.into()),
+                contracted,
+                focused,
+                palette,
+            },
+            body,
         )
+    }
+
+    fn dock_items(&self, palette: GlassPalette) -> Vec<DockItem> {
+        let m = &self.metrics;
+        self.settings
+            .docked_panels
+            .iter()
+            .copied()
+            .filter(|&id| self.is_panel_enabled(id))
+            .map(|id| {
+                let (live_value, accent) = match id {
+                    PanelId::Load => (
+                        format!(
+                            "{:.0}% / {:.0}%",
+                            m.cpu.global_usage, m.memory.mem_usage_percent
+                        ),
+                        palette.accent_cyan,
+                    ),
+                    PanelId::Cpu => (format!("{:.1}%", m.cpu.global_usage), palette.cpu_color),
+                    PanelId::Cores => (format!("{} cores", m.cpu.core_count), palette.cpu_color),
+                    PanelId::Gpu => (
+                        gpu_panel_summary(&m.gpu),
+                        gpu_vendor_accent(&m.gpu, palette),
+                    ),
+                    PanelId::Network => (
+                        format!(
+                            "↓{} ↑{}",
+                            NetworkMetrics::format_rate(m.network.total_rx_rate),
+                            NetworkMetrics::format_rate(m.network.total_tx_rate)
+                        ),
+                        palette.net_rx_color,
+                    ),
+                    PanelId::Memory => (
+                        format!("{:.0}%", m.memory.mem_usage_percent),
+                        palette.mem_color,
+                    ),
+                    PanelId::Storage => (disk_summary(&m.disk), palette.accent_orange),
+                    PanelId::Workspace => (
+                        format!("{} tasks", m.processes.total_count),
+                        palette.accent_blue,
+                    ),
+                };
+                DockItem {
+                    id,
+                    label: id.label(),
+                    live_value,
+                    accent,
+                }
+            })
+            .collect()
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let m = &self.metrics;
+        let palette = self.palette();
+        let panel_spacing = if self.settings.compact_mode { 7 } else { 10 };
+        let outer_padding = if self.settings.compact_mode {
+            Padding::from([6, 8])
+        } else {
+            Padding::from([10, 12])
+        };
+
+        let header = header_view(m, &self.active_alerts, palette, self.show_settings);
+
+        // Main workspace: either a single Focused panel OR the dynamically reflowing multi-panel grid
+        let main_content: Element<'_, Message> =
+            if let Some(focused_id) = self.focused_panel.filter(|&id| self.is_panel_enabled(id)) {
+                container(self.build_panel(focused_id, palette, true))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            } else {
+                let mut left_panel = Column::new().spacing(panel_spacing).height(Length::Fill);
+                let mut has_left = false;
+
+                if self.is_panel_visible(PanelId::Load) {
+                    let load_height = if self.is_contracted(PanelId::Load) {
+                        Length::Shrink
+                    } else {
+                        Length::Fixed(146.0)
+                    };
+                    left_panel = left_panel.push(
+                        container(self.build_panel(PanelId::Load, palette, false))
+                            .width(Length::Fill)
+                            .height(load_height),
+                    );
+                    has_left = true;
+                }
+
+                if self.is_panel_visible(PanelId::Cpu) {
+                    let cpu_height = if self.is_contracted(PanelId::Cpu) {
+                        Length::Shrink
+                    } else {
+                        Length::FillPortion(3)
+                    };
+                    left_panel = left_panel.push(
+                        container(self.build_panel(PanelId::Cpu, palette, false))
+                            .width(Length::Fill)
+                            .height(cpu_height),
+                    );
+                    has_left = true;
+                }
+
+                if self.is_panel_visible(PanelId::Cores) {
+                    let cores_height = if self.is_contracted(PanelId::Cores) {
+                        Length::Shrink
+                    } else {
+                        Length::Fixed(cpu_cores_preferred_height(&m.cpu))
+                    };
+                    left_panel = left_panel.push(
+                        container(self.build_panel(PanelId::Cores, palette, false))
+                            .width(Length::Fill)
+                            .height(cores_height),
+                    );
+                    has_left = true;
+                }
+
+                if self.is_panel_visible(PanelId::Gpu) {
+                    let gpu_height = if self.is_contracted(PanelId::Gpu) {
+                        Length::Shrink
+                    } else {
+                        Length::FillPortion(4)
+                    };
+                    left_panel = left_panel.push(
+                        container(self.build_panel(PanelId::Gpu, palette, false))
+                            .width(Length::Fill)
+                            .height(gpu_height),
+                    );
+                    has_left = true;
+                }
+
+                // Dynamic bottom row: collapses sub-columns completely when docked so siblings expand 100%
+                let mut bottom_row = Row::new().spacing(panel_spacing);
+                let mut has_bottom_content = false;
+                let mut bottom_all_contracted = true;
+
+                if self.is_panel_visible(PanelId::Network) {
+                    let net_contracted = self.is_contracted(PanelId::Network);
+                    if !net_contracted {
+                        bottom_all_contracted = false;
+                    }
+                    let net_height = if net_contracted {
+                        Length::Shrink
+                    } else {
+                        Length::Fill
+                    };
+                    bottom_row = bottom_row.push(
+                        container(self.build_panel(PanelId::Network, palette, false))
+                            .width(Length::FillPortion(1))
+                            .height(net_height),
+                    );
+                    has_bottom_content = true;
+                }
+
+                let mut metrics_column = Column::new()
+                    .spacing(panel_spacing)
+                    .width(Length::FillPortion(1))
+                    .height(Length::Fill);
+                let mut has_metrics_column = false;
+
+                if self.is_panel_visible(PanelId::Memory) {
+                    let mem_contracted = self.is_contracted(PanelId::Memory);
+                    if !mem_contracted {
+                        bottom_all_contracted = false;
+                    }
+                    metrics_column = metrics_column.push(
+                        container(self.build_panel(PanelId::Memory, palette, false))
+                            .width(Length::Fill)
+                            .height(if mem_contracted {
+                                Length::Shrink
+                            } else {
+                                Length::FillPortion(5)
+                            }),
+                    );
+                    has_metrics_column = true;
+                }
+
+                if self.is_panel_visible(PanelId::Storage) {
+                    let disk_contracted = self.is_contracted(PanelId::Storage);
+                    if !disk_contracted {
+                        bottom_all_contracted = false;
+                    }
+                    metrics_column = metrics_column.push(
+                        container(self.build_panel(PanelId::Storage, palette, false))
+                            .width(Length::Fill)
+                            .height(if disk_contracted {
+                                Length::Shrink
+                            } else {
+                                Length::FillPortion(6)
+                            }),
+                    );
+                    has_metrics_column = true;
+                }
+
+                if has_metrics_column {
+                    bottom_row = bottom_row.push(metrics_column);
+                    has_bottom_content = true;
+                }
+
+                if has_bottom_content {
+                    let bottom_height = if bottom_all_contracted {
+                        Length::Shrink
+                    } else {
+                        Length::FillPortion(7)
+                    };
+                    left_panel = left_panel.push(
+                        container(bottom_row)
+                            .width(Length::Fill)
+                            .height(bottom_height),
+                    );
+                    has_left = true;
+                }
+
+                let has_right = self.is_panel_visible(PanelId::Workspace);
+                let (left_portion, right_portion) = self.settings.split_ratio.portions();
+
+                if !has_left && !has_right {
+                    let empty_card = liquid_glass(
+                        column![
+                        text("All panels are docked")
+                            .size(15)
+                            .font(Font {
+                                weight: Weight::Semibold,
+                                ..Font::DEFAULT
+                            })
+                            .color(palette.text_primary),
+                        text("Click any live pill in the Liquid Glass Dock below to bring it back.")
+                            .size(12)
+                            .color(palette.text_secondary),
+                        button(text("Restore Workspace").size(12).font(Font {
+                            weight: Weight::Semibold,
+                            ..Font::DEFAULT
+                        }))
+                        .on_press(Message::RestoreAllPanels)
+                        .padding(Padding::from([7, 16]))
+                        .style(move |_theme: &Theme, status| {
+                            glass_button_style(palette, true, palette.accent_cyan, status)
+                        }),
+                    ]
+                        .spacing(10)
+                        .align_x(iced::Alignment::Center),
+                        palette,
+                    )
+                    .radius(CARD_RADIUS)
+                    .bezel(22.0)
+                    .padding(Padding::from([24, 32]))
+                    .width(Length::Shrink)
+                    .height(Length::Shrink);
+
+                    container(empty_card)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill)
+                        .into()
+                } else {
+                    let mut main_row = Row::new().spacing(panel_spacing).height(Length::Fill);
+
+                    if has_left {
+                        let w = if has_right {
+                            Length::FillPortion(left_portion)
+                        } else {
+                            Length::Fill
+                        };
+                        main_row = main_row.push(left_panel.width(w));
+                    }
+
+                    if has_right {
+                        let w = if has_left {
+                            Length::FillPortion(right_portion)
+                        } else {
+                            Length::Fill
+                        };
+                        let right_height = if self.is_contracted(PanelId::Workspace) {
+                            Length::Shrink
+                        } else {
+                            Length::Fill
+                        };
+                        main_row = main_row.push(
+                            container(self.build_panel(PanelId::Workspace, palette, false))
+                                .width(w)
+                                .height(right_height),
+                        );
+                    }
+
+                    container(main_row)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into()
+                }
+            };
+
+        let help_bar = liquid_glass(
+            row![
+                help_key("q", "Quit", palette),
+                help_key(",", "Customize", palette),
+                help_key("g", theme::theme_label(&self.settings.theme), palette),
+                help_key("[ ]", "Glass", palette),
+                help_key("{ }", self.settings.split_ratio.label(), palette),
+                help_key("0", "Restore", palette),
+                help_key("/", "Filter", palette),
+                help_key("Esc", "Back", palette),
+                help_key("↑↓", "Select", palette),
+                help_key("Del", "Kill", palette),
+                help_key("s", self.selected_signal.label(), palette),
+                help_key("c", self.settings.process_columns.label(), palette),
+                help_key("l", self.settings.layout_preset.label(), palette),
+                help_key("t", "Tree", palette),
+                help_key("Enter", "Details", palette),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
+            palette,
+        )
+        .radius(14.0)
+        .bezel(12.0)
+        .padding(Padding::from([5, 13]))
+        .width(Length::Fill)
+        .height(Length::Shrink);
+
+        let has_modified_panels = !self.settings.docked_panels.is_empty()
+            || !self.settings.contracted_panels.is_empty()
+            || self.focused_panel.is_some();
+
+        let mut content = Column::new().spacing(panel_spacing).push(header);
+        if self.show_settings {
+            content = content.push(crate::ui::widgets::settings_panel::settings_panel_view(
+                &self.settings,
+                has_modified_panels,
+                palette,
+            ));
+        }
+        content = content.push(main_content);
+
+        let docked_items = self.dock_items(palette);
+        if !docked_items.is_empty() {
+            content = content.push(dock_bar_view(docked_items, palette));
+        }
+
+        content = content.push(help_bar);
+
+        container(content)
+            .padding(outer_padding)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_theme: &Theme| window_backdrop_style(palette))
+            .into()
     }
 
     fn effective_right_panel(&self) -> Option<RightPanelView> {
@@ -786,21 +1314,34 @@ impl RustTop {
     pub fn theme(&self) -> Theme {
         theme::app_theme(&self.settings.theme)
     }
+
+    pub fn style(&self, _theme: &Theme) -> iced::application::Appearance {
+        let palette = self.palette();
+        iced::application::Appearance {
+            background_color: if self.settings.transparent_background {
+                Color::TRANSPARENT
+            } else {
+                palette.window_base
+            },
+            text_color: palette.text_primary,
+        }
+    }
 }
 
-fn help_key<'a>(key: &'a str, label: &'a str) -> Element<'a, Message> {
+fn help_key<'a>(key: &'a str, label: &'a str, palette: GlassPalette) -> Element<'a, Message> {
     row![
-        container(text(key).size(10).color(colors::BACKGROUND))
-            .padding(Padding::from([1, 4]))
-            .style(|_theme: &Theme| container::Style {
-                background: Some(colors::TEXT_SECONDARY.into()),
-                border: iced::Border {
-                    radius: 3.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }),
-        text(label).size(10).color(colors::TEXT_DIM),
+        container(
+            text(key)
+                .size(10)
+                .font(Font {
+                    weight: Weight::Semibold,
+                    ..Font::DEFAULT
+                })
+                .color(palette.text_primary),
+        )
+        .padding(Padding::from([1, 5]))
+        .style(move |_theme: &Theme| glass_keycap_style(palette)),
+        text(label).size(10).color(palette.text_secondary),
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center)
@@ -808,39 +1349,24 @@ fn help_key<'a>(key: &'a str, label: &'a str) -> Element<'a, Message> {
 }
 
 fn right_panel_tab<'a>(
-    label: &'a str,
+    label: String,
     panel: RightPanelView,
     active_panel: RightPanelView,
+    palette: GlassPalette,
 ) -> Element<'a, Message> {
     let active = panel == active_panel;
-    button(text(label).size(11).color(if active {
-        colors::BACKGROUND
-    } else {
-        colors::TEXT_SECONDARY
+    button(text(label).size(10.5).font(Font {
+        weight: if active {
+            Weight::Semibold
+        } else {
+            Weight::Medium
+        },
+        ..Font::DEFAULT
     }))
     .on_press(Message::SetRightPanel(panel))
-    .padding(Padding::from([3, 10]))
-    .style(move |_theme: &Theme, _status| button::Style {
-        background: Some(if active {
-            colors::ACCENT_CYAN.into()
-        } else {
-            colors::SURFACE_LIGHT.into()
-        }),
-        text_color: if active {
-            colors::BACKGROUND
-        } else {
-            colors::TEXT_SECONDARY
-        },
-        border: iced::Border {
-            color: if active {
-                colors::ACCENT_CYAN
-            } else {
-                colors::SURFACE_BORDER
-            },
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
+    .padding(Padding::from([2, 9]))
+    .style(move |_theme: &Theme, status| {
+        glass_button_style(palette, active, palette.accent_cyan, status)
     })
     .into()
 }
@@ -849,15 +1375,12 @@ fn handle_key_press(key: Key, modifiers: Modifiers) -> Option<Message> {
     use keyboard::key::Named;
 
     match key {
-        // Ctrl+Q always quits
         Key::Character(ref c) if c.as_str() == "q" && modifiers.command() => {
             Some(Message::KeyPressed(KeyAction::Quit))
         }
-        // q quits (only fires when text input not focused, per iced's Ignored status)
         Key::Character(ref c) if c.as_str() == "q" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::Quit))
         }
-        // / focuses filter
         Key::Character(ref c) if c.as_str() == "," && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::ToggleSettings))
         }
@@ -870,42 +1393,44 @@ fn handle_key_press(key: Key, modifiers: Modifiers) -> Option<Message> {
         Key::Character(ref c) if c.as_str() == "g" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::CycleTheme))
         }
-        // / focuses filter
+        Key::Character(ref c) if c.as_str() == "[" && modifiers.is_empty() => {
+            Some(Message::KeyPressed(KeyAction::AdjustOpacity(-0.08)))
+        }
+        Key::Character(ref c) if c.as_str() == "]" && modifiers.is_empty() => {
+            Some(Message::KeyPressed(KeyAction::AdjustOpacity(0.08)))
+        }
+        Key::Character(ref c) if matches!(c.as_str(), "{" | "}") => {
+            Some(Message::KeyPressed(KeyAction::CycleSplitRatio))
+        }
+        Key::Character(ref c) if c.as_str() == "0" && modifiers.is_empty() => {
+            Some(Message::KeyPressed(KeyAction::RestoreAllPanels))
+        }
         Key::Character(ref c) if c.as_str() == "/" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::FocusFilter))
         }
-        // Escape clears
         Key::Named(Named::Escape) => Some(Message::KeyPressed(KeyAction::Escape)),
-        // Arrow keys for process selection
         Key::Named(Named::ArrowUp) => Some(Message::KeyPressed(KeyAction::SelectUp)),
         Key::Named(Named::ArrowDown) => Some(Message::KeyPressed(KeyAction::SelectDown)),
-        // k or Delete to kill selected process
         Key::Character(ref c) if c.as_str() == "k" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::KillSelected))
         }
         Key::Named(Named::Delete) => Some(Message::KeyPressed(KeyAction::KillSelected)),
-        // s cycles the signal/action sent by the guarded process command
         Key::Character(ref c) if c.as_str() == "s" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::CycleSignal))
         }
-        // f cycles saved filters; w writes the current filter to config
         Key::Character(ref c) if c.as_str() == "f" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::CycleSavedFilter))
         }
         Key::Character(ref c) if c.as_str() == "w" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::SaveFilter))
         }
-        // c cycles persisted column presets
         Key::Character(ref c) if c.as_str() == "c" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::CycleColumnPreset))
         }
-        // Enter toggles selected process details
         Key::Named(Named::Enter) => Some(Message::KeyPressed(KeyAction::ToggleDetails)),
-        // t toggles process tree mode
         Key::Character(ref c) if c.as_str() == "t" && modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::ToggleTreeMode))
         }
-        // F1-F5 for sorting columns
         Key::Named(Named::F1) => Some(Message::KeyPressed(KeyAction::SortColumn(SortField::Pid))),
         Key::Named(Named::F2) => Some(Message::KeyPressed(KeyAction::SortColumn(SortField::Name))),
         Key::Named(Named::F3) => Some(Message::KeyPressed(KeyAction::SortColumn(SortField::Cpu))),
@@ -915,7 +1440,6 @@ fn handle_key_press(key: Key, modifiers: Modifiers) -> Option<Message> {
         Key::Named(Named::F5) => Some(Message::KeyPressed(KeyAction::SortColumn(
             SortField::Status,
         ))),
-        // Tab to toggle sort direction
         Key::Named(Named::Tab) if modifiers.is_empty() => {
             Some(Message::KeyPressed(KeyAction::ToggleSortDirection))
         }

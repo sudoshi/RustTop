@@ -1,44 +1,44 @@
 use std::f32::consts::PI;
 
+use iced::font::{Font, Weight};
 use iced::widget::canvas::{self, Canvas, Frame, Geometry, LineCap, Path, Stroke};
 use iced::{mouse, Color, Element, Length, Point, Radians, Rectangle, Renderer, Size, Theme};
 
 use crate::metrics::cpu::CpuMetrics;
 use crate::metrics::gpu::GpuMetrics;
 use crate::metrics::memory::MemoryMetrics;
-use crate::theme::colors;
+use crate::theme::colors::{lerp_color, with_alpha};
+use crate::theme::glass::rounded_rect_path;
+use crate::theme::GlassPalette;
 
 #[derive(Debug)]
 struct SystemUsageGauges {
     gauges: Vec<UsageGauge>,
+    palette: GlassPalette,
 }
 
 #[derive(Debug)]
 struct UsageGauge {
     label: String,
+    subtitle: String,
     percent: Option<f32>,
     accent: Color,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct GaugeSegment {
-    start_angle: f32,
-    end_angle: f32,
-    color: Color,
-}
-
 impl UsageGauge {
-    fn active(label: &str, percent: f32, accent: Color) -> Self {
+    fn active(label: &str, subtitle: String, percent: f32, accent: Color) -> Self {
         Self {
             label: label.to_string(),
+            subtitle,
             percent: Some(percent.clamp(0.0, 100.0)),
             accent,
         }
     }
 
-    fn unavailable(label: &str, accent: Color) -> Self {
+    fn unavailable(label: &str, subtitle: String, accent: Color) -> Self {
         Self {
             label: label.to_string(),
+            subtitle,
             percent: None,
             accent,
         }
@@ -53,40 +53,48 @@ impl SystemUsageGauges {
         show_cpu: bool,
         show_gpu: bool,
         show_memory: bool,
+        palette: GlassPalette,
     ) -> Self {
         let mut gauges = Vec::new();
 
         if show_cpu {
             gauges.push(UsageGauge::active(
                 "CPU",
+                format!("{} threads", cpu.core_count),
                 cpu.global_usage,
-                colors::CPU_COLOR,
+                palette.cpu_color,
             ));
         }
 
         if show_gpu {
-            let gpu_percent = gpu.available.then_some(()).and_then(|_| {
+            let gpu_summary = gpu.available.then_some(()).and_then(|_| {
                 gpu.devices
                     .iter()
-                    .map(|device| device.gpu_usage)
-                    .max_by(|a, b| a.total_cmp(b))
+                    .max_by(|a, b| a.gpu_usage.total_cmp(&b.gpu_usage))
             });
 
-            gauges.push(match gpu_percent {
-                Some(percent) => UsageGauge::active("GPU", percent, colors::ACCENT_GREEN),
-                None => UsageGauge::unavailable("GPU", colors::ACCENT_GREEN),
+            gauges.push(match gpu_summary {
+                Some(dev) => {
+                    let sub = dev
+                        .temperature_edge
+                        .map(|t| format!("{t:.0}°C"))
+                        .unwrap_or_else(|| format!("VRAM {:.0}%", dev.vram_usage_percent));
+                    UsageGauge::active("GPU", sub, dev.gpu_usage, palette.accent_green)
+                }
+                None => UsageGauge::unavailable("GPU", "offline".to_string(), palette.accent_green),
             });
         }
 
         if show_memory {
             gauges.push(UsageGauge::active(
                 "Memory",
+                MemoryMetrics::format_bytes(memory.used_mem),
                 memory.mem_usage_percent,
-                colors::MEM_COLOR,
+                palette.mem_color,
             ));
         }
 
-        Self { gauges }
+        Self { gauges, palette }
     }
 }
 
@@ -104,36 +112,12 @@ impl<Message> canvas::Program<Message> for SystemUsageGauges {
         let mut frame = Frame::new(renderer, bounds.size());
         let w = bounds.width;
         let h = bounds.height;
-        let radius = 6.0.into();
-
-        let bg = Path::rounded_rectangle(Point::new(0.0, 0.0), bounds.size(), radius);
-        frame.fill(&bg, colors::SURFACE);
-
-        let border = Path::rounded_rectangle(
-            Point::new(0.5, 0.5),
-            Size::new((w - 1.0).max(0.0), (h - 1.0).max(0.0)),
-            radius,
-        );
-        frame.stroke(
-            &border,
-            Stroke::default()
-                .with_color(colors::SURFACE_BORDER)
-                .with_width(1.0),
-        );
-
-        frame.fill_text(canvas::Text {
-            content: "System Load".to_string(),
-            position: Point::new(12.0, 10.0),
-            color: colors::ACCENT_CYAN,
-            size: iced::Pixels(14.0),
-            ..canvas::Text::default()
-        });
 
         if self.gauges.is_empty() {
             frame.fill_text(canvas::Text {
                 content: "No CPU, GPU, or memory panels enabled".to_string(),
                 position: Point::new(w / 2.0, h / 2.0),
-                color: colors::TEXT_DIM,
+                color: self.palette.text_dim,
                 size: iced::Pixels(12.0),
                 horizontal_alignment: iced::alignment::Horizontal::Center,
                 vertical_alignment: iced::alignment::Vertical::Center,
@@ -143,21 +127,21 @@ impl<Message> canvas::Program<Message> for SystemUsageGauges {
         }
 
         let count = self.gauges.len() as f32;
-        let padding = 14.0;
-        let title_h = 26.0;
+        let padding = 6.0;
         let available_w = (w - padding * 2.0).max(1.0);
         let slot_w = available_w / count;
 
         for (index, gauge) in self.gauges.iter().enumerate() {
             let slot_x = padding + index as f32 * slot_w;
-            draw_speedometer(
+            draw_glass_gauge(
                 &mut frame,
                 gauge,
+                self.palette,
                 Rectangle {
                     x: slot_x,
-                    y: title_h,
+                    y: 2.0,
                     width: slot_w,
-                    height: (h - title_h - 8.0).max(1.0),
+                    height: (h - 4.0).max(1.0),
                 },
             );
         }
@@ -166,180 +150,217 @@ impl<Message> canvas::Program<Message> for SystemUsageGauges {
     }
 }
 
-fn draw_speedometer(frame: &mut Frame, gauge: &UsageGauge, area: Rectangle) {
+fn draw_glass_gauge(frame: &mut Frame, gauge: &UsageGauge, palette: GlassPalette, area: Rectangle) {
     const START_ANGLE: f32 = PI * 0.78;
     const END_ANGLE: f32 = PI * 2.22;
 
     let span = END_ANGLE - START_ANGLE;
-    let center = Point::new(area.x + area.width / 2.0, area.y + area.height * 0.58);
-    let radius = (area.width * 0.30).min(area.height * 0.46).max(24.0);
-    let stroke_width = (radius * 0.14).clamp(8.0, 12.0);
+    let center = Point::new(area.x + area.width / 2.0, area.y + area.height * 0.49);
+    let radius = (area.width * 0.28).min(area.height * 0.42).max(24.0);
+    let stroke_width = (radius * 0.17).clamp(6.5, 10.0);
     let enabled = gauge.percent.is_some();
-    let face = Path::circle(center, radius + stroke_width * 0.85);
-    frame.fill(&face, colors::with_alpha(colors::SURFACE_LIGHT, 0.18));
 
-    draw_segment(
-        frame,
-        center,
-        radius,
-        GaugeSegment {
-            start_angle: START_ANGLE,
-            end_angle: END_ANGLE,
-            color: colors::with_alpha(colors::SURFACE_LIGHT, 0.92),
-        },
-        true,
-        stroke_width + 6.0,
+    // Pure flat translucent Liquid Glass circular disc (zero gradients)
+    let dial_radius = radius + stroke_width * 0.92;
+    let dial = Path::circle(center, dial_radius);
+    frame.fill(
+        &dial,
+        with_alpha(palette.track_bg, palette.surface_alpha(0.38)),
     );
-
-    draw_segment(
-        frame,
-        center,
-        radius,
-        GaugeSegment {
-            start_angle: START_ANGLE,
-            end_angle: START_ANGLE + span * 0.60,
-            color: colors::ACCENT_GREEN,
-        },
-        enabled,
-        stroke_width,
-    );
-    draw_segment(
-        frame,
-        center,
-        radius,
-        GaugeSegment {
-            start_angle: START_ANGLE + span * 0.62,
-            end_angle: START_ANGLE + span * 0.84,
-            color: colors::ACCENT_YELLOW,
-        },
-        enabled,
-        stroke_width,
-    );
-    draw_segment(
-        frame,
-        center,
-        radius,
-        GaugeSegment {
-            start_angle: START_ANGLE + span * 0.86,
-            end_angle: END_ANGLE,
-            color: colors::ACCENT_RED,
-        },
-        enabled,
-        stroke_width,
+    frame.stroke(
+        &dial,
+        Stroke::default()
+            .with_color(with_alpha(palette.glass_specular, 0.16))
+            .with_width(1.0),
     );
 
+    // Recessed glass track arc
+    draw_arc(
+        frame,
+        center,
+        radius,
+        START_ANGLE,
+        END_ANGLE,
+        with_alpha(palette.track_bg, 0.65),
+        stroke_width + 2.5,
+    );
+
+    // Subtle zone hint arcs
+    let zone_alpha = if enabled { 0.16 } else { 0.08 };
+    draw_arc(
+        frame,
+        center,
+        radius,
+        START_ANGLE,
+        START_ANGLE + span * 0.60,
+        with_alpha(palette.accent_green, zone_alpha),
+        stroke_width,
+    );
+    draw_arc(
+        frame,
+        center,
+        radius,
+        START_ANGLE + span * 0.62,
+        START_ANGLE + span * 0.84,
+        with_alpha(palette.accent_yellow, zone_alpha),
+        stroke_width,
+    );
+    draw_arc(
+        frame,
+        center,
+        radius,
+        START_ANGLE + span * 0.86,
+        END_ANGLE,
+        with_alpha(palette.accent_red, zone_alpha),
+        stroke_width,
+    );
+
+    // Minimal perimeter ticks
     for tick in 0..=10 {
-        let percent = tick as f32 * 10.0;
-        let angle = START_ANGLE + span * (percent / 100.0);
+        let pct = tick as f32 * 10.0;
+        let angle = START_ANGLE + span * (pct / 100.0);
         let major = tick % 5 == 0;
-        let outer = point_on_circle(center, radius - stroke_width * 0.25, angle);
+        let outer = point_on_circle(center, radius - stroke_width * 0.65, angle);
         let inner = point_on_circle(
             center,
-            radius - stroke_width * if major { 1.95 } else { 1.35 },
+            radius - stroke_width * if major { 1.45 } else { 1.1 },
             angle,
         );
-        let tick = Path::line(inner, outer);
         frame.stroke(
-            &tick,
+            &Path::line(inner, outer),
             Stroke::default()
-                .with_color(colors::with_alpha(
-                    colors::TEXT_SECONDARY,
-                    if major { 0.70 } else { 0.36 },
+                .with_color(with_alpha(
+                    palette.glass_specular,
+                    if major { 0.45 } else { 0.18 },
                 ))
-                .with_width(if major { 1.3 } else { 0.8 })
+                .with_width(if major { 1.2 } else { 0.75 })
                 .with_line_cap(LineCap::Round),
         );
     }
 
-    for (label, percent) in [("0", 0.0), ("50", 50.0), ("100", 100.0)] {
-        let angle = START_ANGLE + span * (percent / 100.0);
-        let position = point_on_circle(center, radius - stroke_width * 3.2, angle);
-        frame.fill_text(canvas::Text {
-            content: label.to_string(),
-            position,
-            color: colors::TEXT_DIM,
-            size: iced::Pixels(8.5),
-            horizontal_alignment: iced::alignment::Horizontal::Center,
-            vertical_alignment: iced::alignment::Vertical::Center,
-            ..canvas::Text::default()
-        });
-    }
-
-    let display = match gauge.percent {
+    // Active precision arc (clean & restrained, zero neon bloom)
+    let (value_text, value_color) = match gauge.percent {
         Some(percent) => {
-            let angle = START_ANGLE + span * (percent / 100.0);
-            let needle_color = colors::heat_color(percent);
-            let needle_shadow = needle_path(center, angle, radius - stroke_width * 1.15, 5.8, 1.5);
-            frame.fill(&needle_shadow, colors::with_alpha(colors::BACKGROUND, 0.42));
+            let active_color = if percent < 65.0 {
+                lerp_color(gauge.accent, palette.heat_color(percent), 0.30)
+            } else {
+                palette.heat_color(percent)
+            };
+            let sweep_end = START_ANGLE + span * (percent / 100.0).max(0.015);
 
-            let needle = needle_path(center, angle, radius - stroke_width * 1.35, 4.6, 0.0);
-            frame.fill(&needle, needle_color);
+            draw_arc(
+                frame,
+                center,
+                radius,
+                START_ANGLE,
+                sweep_end,
+                active_color,
+                stroke_width,
+            );
 
-            let hub_shadow = Path::circle(Point::new(center.x, center.y + 1.0), 7.0);
-            frame.fill(&hub_shadow, colors::with_alpha(colors::BACKGROUND, 0.45));
-            let hub = Path::circle(center, 6.0);
-            frame.fill(&hub, colors::SURFACE);
-            let hub_core = Path::circle(center, 3.5);
-            frame.fill(&hub_core, needle_color);
+            // Clean precision cap dot at arc end
+            let tip_pt = point_on_circle(center, radius, sweep_end);
+            frame.fill(&Path::circle(tip_pt, stroke_width * 0.30), Color::WHITE);
 
-            (format!("{percent:.0}%"), needle_color)
+            (
+                format!("{percent:.0}%"),
+                lerp_color(active_color, Color::WHITE, 0.16),
+            )
         }
-        None => {
-            let hub = Path::circle(center, 5.5);
-            frame.fill(&hub, colors::TEXT_DIM);
-            ("N/A".to_string(), colors::TEXT_DIM)
-        }
+        None => ("N/A".to_string(), palette.text_dim),
     };
 
+    // Bold centered percentage readout
     frame.fill_text(canvas::Text {
-        content: display.0,
-        position: Point::new(center.x, center.y - radius * 0.42),
-        color: display.1,
-        size: iced::Pixels((radius * 0.30).clamp(17.0, 22.0)),
+        content: value_text,
+        position: Point::new(center.x, center.y - radius * 0.12),
+        color: value_color,
+        size: iced::Pixels((radius * 0.42).clamp(15.0, 22.0)),
+        font: Font {
+            weight: Weight::Bold,
+            ..Font::DEFAULT
+        },
         horizontal_alignment: iced::alignment::Horizontal::Center,
         vertical_alignment: iced::alignment::Vertical::Center,
         ..canvas::Text::default()
     });
 
+    // Telemetry subtitle
+    frame.fill_text(canvas::Text {
+        content: gauge.subtitle.clone(),
+        position: Point::new(center.x, center.y + radius * 0.36),
+        color: palette.text_dim,
+        size: iced::Pixels(9.5),
+        horizontal_alignment: iced::alignment::Horizontal::Center,
+        vertical_alignment: iced::alignment::Vertical::Center,
+        ..canvas::Text::default()
+    });
+
+    // Liquid Glass label pill underneath dial
+    let pill_w = (gauge.label.len() as f32 * 7.0 + 18.0).max(46.0);
+    let pill_h = 16.0;
+    let pill_x = center.x - pill_w / 2.0;
+    let pill_y = area.y + area.height - pill_h - 1.0;
+    let pill = rounded_rect_path(Point::new(pill_x, pill_y), Size::new(pill_w, pill_h), 8.0);
+    let label_color = if enabled {
+        gauge.accent
+    } else {
+        palette.text_dim
+    };
+    frame.fill(
+        &pill,
+        with_alpha(label_color, if enabled { 0.12 } else { 0.06 }),
+    );
+    frame.stroke(
+        &pill,
+        Stroke::default()
+            .with_color(with_alpha(
+                palette.glass_border,
+                if enabled { 0.16 } else { 0.08 },
+            ))
+            .with_width(0.8),
+    );
+
     frame.fill_text(canvas::Text {
         content: gauge.label.clone(),
-        position: Point::new(center.x, area.y + area.height - 3.0),
+        position: Point::new(center.x, pill_y + pill_h / 2.0),
         color: if enabled {
-            gauge.accent
+            lerp_color(label_color, Color::WHITE, 0.20)
         } else {
-            colors::TEXT_DIM
+            palette.text_dim
         },
-        size: iced::Pixels(12.0),
+        size: iced::Pixels(10.5),
+        font: Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        },
         horizontal_alignment: iced::alignment::Horizontal::Center,
-        vertical_alignment: iced::alignment::Vertical::Bottom,
+        vertical_alignment: iced::alignment::Vertical::Center,
         ..canvas::Text::default()
     });
 }
 
-fn draw_segment(
+fn draw_arc(
     frame: &mut Frame,
     center: Point,
     radius: f32,
-    segment: GaugeSegment,
-    enabled: bool,
+    start_angle: f32,
+    end_angle: f32,
+    color: Color,
     width: f32,
 ) {
-    let segment_path = Path::new(|builder| {
+    let arc_path = Path::new(|builder| {
         builder.arc(canvas::path::Arc {
             center,
             radius,
-            start_angle: Radians(segment.start_angle),
-            end_angle: Radians(segment.end_angle),
+            start_angle: Radians(start_angle),
+            end_angle: Radians(end_angle),
         });
     });
     frame.stroke(
-        &segment_path,
+        &arc_path,
         Stroke::default()
-            .with_color(if enabled {
-                segment.color
-            } else {
-                colors::with_alpha(colors::SURFACE_LIGHT, 0.9)
-            })
+            .with_color(color)
             .with_width(width)
             .with_line_cap(LineCap::Round),
     );
@@ -352,27 +373,15 @@ fn point_on_circle(center: Point, radius: f32, angle: f32) -> Point {
     )
 }
 
-fn needle_path(center: Point, angle: f32, length: f32, half_width: f32, y_offset: f32) -> Path {
-    let adjusted_center = Point::new(center.x, center.y + y_offset);
-    let tip = point_on_circle(adjusted_center, length, angle);
-    let left = point_on_circle(adjusted_center, half_width, angle + PI / 2.0);
-    let right = point_on_circle(adjusted_center, half_width, angle - PI / 2.0);
-
-    Path::new(|builder| {
-        builder.move_to(tip);
-        builder.line_to(left);
-        builder.line_to(right);
-        builder.close();
-    })
-}
-
-pub fn utilization_gauges_view<'a, Message: 'a>(
+/// Frameless gauges body hosted inside a unified `glass_panel_frame`.
+pub fn utilization_gauges_body<'a, Message: 'a>(
     cpu: &CpuMetrics,
     gpu: &GpuMetrics,
     memory: &MemoryMetrics,
     show_cpu: bool,
     show_gpu: bool,
     show_memory: bool,
+    palette: GlassPalette,
 ) -> Element<'a, Message> {
     Canvas::new(SystemUsageGauges::new(
         cpu,
@@ -381,8 +390,9 @@ pub fn utilization_gauges_view<'a, Message: 'a>(
         show_cpu,
         show_gpu,
         show_memory,
+        palette,
     ))
     .width(Length::Fill)
-    .height(Length::Fixed(164.0))
+    .height(Length::Fill)
     .into()
 }

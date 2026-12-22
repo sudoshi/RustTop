@@ -1,95 +1,173 @@
-use iced::widget::{button, container, row, text, Space};
-use iced::{Element, Length, Padding};
+use iced::font::{Font, Weight};
+use iced::widget::{button, row, text, Space};
+use iced::{Element, Length, Padding, Theme};
 
 use crate::config::{LayoutPreset, RuntimeOptions};
-use crate::theme;
-use crate::theme::colors;
+use crate::theme::glass::{glass_button_style, CARD_RADIUS};
+use crate::theme::{self, GlassPalette};
 use crate::ui::app::Message;
+use crate::ui::widgets::liquid_glass::liquid_glass;
 
-pub fn settings_panel_view(settings: &RuntimeOptions) -> Element<'_, Message> {
-    let content = row![
-        text("Settings").size(13).color(colors::ACCENT_CYAN),
-        text("Layout").size(11).color(colors::TEXT_DIM),
-        layout_button("Balanced", LayoutPreset::Balanced, settings.layout_preset),
+pub fn settings_panel_view(
+    settings: &RuntimeOptions,
+    has_modified_panels: bool,
+    palette: GlassPalette,
+) -> Element<'_, Message> {
+    let opacity_pct = (settings.window_opacity * 100.0).round() as u32;
+
+    let mut content = row![
+        text("Customize")
+            .size(12.5)
+            .font(Font {
+                weight: Weight::Semibold,
+                ..Font::DEFAULT
+            })
+            .color(palette.accent_cyan),
+        layout_button(
+            "Balanced",
+            LayoutPreset::Balanced,
+            settings.layout_preset,
+            palette,
+        ),
         layout_button(
             "Process",
             LayoutPreset::FocusProcesses,
             settings.layout_preset,
+            palette,
         ),
-        layout_button("Minimal", LayoutPreset::Minimal, settings.layout_preset),
+        layout_button(
+            "Minimal",
+            LayoutPreset::Minimal,
+            settings.layout_preset,
+            palette,
+        ),
+        button(text(format!("Split {}", settings.split_ratio.label())).size(11))
+            .on_press(Message::CycleSplitRatio)
+            .padding(Padding::from([4, 9]))
+            .style(move |_theme: &Theme, status| {
+                glass_button_style(palette, false, palette.accent_blue, status)
+            }),
         Space::with_width(Length::Fill),
-        button(
-            text(theme::theme_label(&settings.theme))
-                .size(11)
-                .color(colors::TEXT_SECONDARY)
-        )
-        .on_press(Message::CycleTheme)
-        .padding(Padding::from([3, 8]))
-        .style(inactive_button_style),
-        button(
-            text(if settings.compact_mode {
-                "Compact On"
-            } else {
-                "Compact Off"
-            })
-            .size(11)
-            .color(if settings.compact_mode {
-                colors::BACKGROUND
-            } else {
-                colors::TEXT_SECONDARY
-            })
-        )
-        .on_press(Message::ToggleCompactMode)
-        .padding(Padding::from([3, 8]))
-        .style(move |_theme: &iced::Theme, _status| {
-            if settings.compact_mode {
-                active_button_style(_theme, _status)
-            } else {
-                inactive_button_style(_theme, _status)
-            }
-        }),
-        button(
-            text(if settings.alerts.enabled {
-                "Alerts On"
-            } else {
-                "Alerts Off"
-            })
-            .size(11)
-            .color(if settings.alerts.enabled {
-                colors::BACKGROUND
-            } else {
-                colors::TEXT_SECONDARY
-            })
-        )
-        .on_press(Message::ToggleAlerts)
-        .padding(Padding::from([3, 8]))
-        .style(move |_theme: &iced::Theme, _status| {
-            if settings.alerts.enabled {
-                active_button_style(_theme, _status)
-            } else {
-                inactive_button_style(_theme, _status)
-            }
-        }),
-        button(text("Close").size(11).color(colors::TEXT_SECONDARY))
-            .on_press(Message::ToggleSettings)
-            .padding(Padding::from([3, 8]))
-            .style(inactive_button_style),
     ]
-    .spacing(8)
+    .spacing(6)
     .align_y(iced::Alignment::Center);
 
-    container(content)
-        .padding(Padding::from([6, 12]))
+    if has_modified_panels {
+        content = content.push(
+            button(text("Restore Panels").size(11))
+                .on_press(Message::RestoreAllPanels)
+                .padding(Padding::from([4, 9]))
+                .style(move |_theme: &Theme, status| {
+                    glass_button_style(palette, false, palette.accent_orange, status)
+                }),
+        );
+    }
+
+    content = content
+        .push(
+            button(text(theme::theme_label(&settings.theme)).size(11))
+                .on_press(Message::CycleTheme)
+                .padding(Padding::from([4, 9]))
+                .style(move |_theme: &Theme, status| {
+                    glass_button_style(palette, false, palette.accent_magenta, status)
+                }),
+        )
+        .push(
+            button(
+                text(if settings.transparent_background {
+                    "Glass"
+                } else {
+                    "Solid"
+                })
+                .size(11),
+            )
+            .on_press(Message::ToggleTransparency)
+            .padding(Padding::from([4, 9]))
+            .style(move |_theme: &Theme, status| {
+                glass_button_style(
+                    palette,
+                    settings.transparent_background,
+                    palette.accent_cyan,
+                    status,
+                )
+            }),
+        )
+        .push(
+            row![
+                button(text("−").size(11))
+                    .on_press(Message::AdjustOpacity(-0.08))
+                    .padding(Padding::from([4, 7]))
+                    .style(move |_theme: &Theme, status| {
+                        glass_button_style(palette, false, palette.accent_cyan, status)
+                    }),
+                text(format!("{opacity_pct}%"))
+                    .size(11)
+                    .font(Font {
+                        weight: Weight::Medium,
+                        ..Font::DEFAULT
+                    })
+                    .color(palette.text_primary),
+                button(text("+").size(11))
+                    .on_press(Message::AdjustOpacity(0.08))
+                    .padding(Padding::from([4, 7]))
+                    .style(move |_theme: &Theme, status| {
+                        glass_button_style(palette, false, palette.accent_cyan, status)
+                    }),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
+        )
+        .push(
+            button(
+                text(if settings.compact_mode {
+                    "Dense"
+                } else {
+                    "Roomy"
+                })
+                .size(11),
+            )
+            .on_press(Message::ToggleCompactMode)
+            .padding(Padding::from([4, 9]))
+            .style(move |_theme: &Theme, status| {
+                glass_button_style(palette, settings.compact_mode, palette.accent_blue, status)
+            }),
+        )
+        .push(
+            button(
+                text(if settings.alerts.enabled {
+                    "Alerts"
+                } else {
+                    "Muted"
+                })
+                .size(11),
+            )
+            .on_press(Message::ToggleAlerts)
+            .padding(Padding::from([4, 9]))
+            .style(move |_theme: &Theme, status| {
+                glass_button_style(
+                    palette,
+                    settings.alerts.enabled,
+                    palette.accent_green,
+                    status,
+                )
+            }),
+        )
+        .push(
+            button(text("Done").size(11))
+                .on_press(Message::ToggleSettings)
+                .padding(Padding::from([4, 9]))
+                .style(move |_theme: &Theme, status| {
+                    glass_button_style(palette, false, palette.text_secondary, status)
+                }),
+        );
+
+    liquid_glass(content, palette)
+        .elevated(true)
+        .radius(CARD_RADIUS)
+        .bezel(14.0)
+        .padding(Padding::from([7, 13]))
         .width(Length::Fill)
-        .style(|_theme: &iced::Theme| container::Style {
-            background: Some(colors::SURFACE_LIGHT.into()),
-            border: iced::Border {
-                color: colors::SURFACE_BORDER,
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        })
+        .height(Length::Shrink)
         .into()
 }
 
@@ -97,47 +175,21 @@ fn layout_button<'a>(
     label: &'static str,
     preset: LayoutPreset,
     current: LayoutPreset,
+    palette: GlassPalette,
 ) -> Element<'a, Message> {
     let active = preset == current;
-    button(text(label).size(11).color(if active {
-        colors::BACKGROUND
-    } else {
-        colors::TEXT_SECONDARY
+    button(text(label).size(11).font(Font {
+        weight: if active {
+            Weight::Semibold
+        } else {
+            Weight::Normal
+        },
+        ..Font::DEFAULT
     }))
     .on_press(Message::ApplyLayoutPreset(preset))
-    .padding(Padding::from([3, 8]))
-    .style(move |_theme: &iced::Theme, _status| {
-        if active {
-            active_button_style(_theme, _status)
-        } else {
-            inactive_button_style(_theme, _status)
-        }
+    .padding(Padding::from([4, 9]))
+    .style(move |_theme: &Theme, status| {
+        glass_button_style(palette, active, palette.accent_cyan, status)
     })
     .into()
-}
-
-fn active_button_style(_theme: &iced::Theme, _status: button::Status) -> button::Style {
-    button::Style {
-        background: Some(colors::ACCENT_CYAN.into()),
-        text_color: colors::BACKGROUND,
-        border: iced::Border {
-            color: colors::ACCENT_CYAN,
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-fn inactive_button_style(_theme: &iced::Theme, _status: button::Status) -> button::Style {
-    button::Style {
-        background: Some(colors::SURFACE.into()),
-        text_color: colors::TEXT_SECONDARY,
-        border: iced::Border {
-            color: colors::SURFACE_BORDER,
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
-    }
 }

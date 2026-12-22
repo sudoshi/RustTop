@@ -11,6 +11,9 @@ use crate::metrics::process::SortField;
 const DEFAULT_REFRESH_INTERVAL_MS: u64 = 500;
 const MIN_REFRESH_INTERVAL_MS: u64 = 250;
 const MAX_REFRESH_INTERVAL_MS: u64 = 60_000;
+pub const DEFAULT_WINDOW_OPACITY: f32 = 0.78;
+pub const MIN_WINDOW_OPACITY: f32 = 0.25;
+pub const MAX_WINDOW_OPACITY: f32 = 1.0;
 
 #[derive(Debug, Clone, Parser)]
 #[command(author, version, about)]
@@ -26,6 +29,14 @@ pub struct Cli {
     /// Disable GPU collection and hide the GPU panel.
     #[arg(long)]
     pub no_gpu: bool,
+
+    /// Disable transparent glass window mode and use an opaque backdrop.
+    #[arg(long)]
+    pub opaque: bool,
+
+    /// Override glass window opacity (0.25 to 1.0).
+    #[arg(long, value_name = "ALPHA")]
+    pub opacity: Option<f32>,
 
     /// Write one system snapshot as JSON and exit.
     #[arg(long, value_name = "PATH")]
@@ -63,6 +74,11 @@ pub struct RuntimeOptions {
     pub layout_preset: LayoutPreset,
     pub theme: String,
     pub compact_mode: bool,
+    pub transparent_background: bool,
+    pub window_opacity: f32,
+    pub split_ratio: SplitRatio,
+    pub contracted_panels: Vec<PanelId>,
+    pub docked_panels: Vec<PanelId>,
     pub gpu_allowed: bool,
     pub history: HistoryConfig,
     pub alerts: AlertConfig,
@@ -93,12 +109,27 @@ impl RuntimeOptions {
             panels.gpu = false;
         }
 
+        let transparent_background = if cli.opaque {
+            false
+        } else {
+            config.appearance.transparent_background
+        };
+        let window_opacity = cli
+            .opacity
+            .unwrap_or(config.appearance.window_opacity)
+            .clamp(MIN_WINDOW_OPACITY, MAX_WINDOW_OPACITY);
+
         Self {
             refresh_interval: Duration::from_millis(interval_ms),
             panels,
             layout_preset,
             theme: config.appearance.theme.clone(),
             compact_mode: config.appearance.compact_mode,
+            transparent_background,
+            window_opacity,
+            split_ratio: config.appearance.split_ratio,
+            contracted_panels: config.appearance.contracted_panels.clone(),
+            docked_panels: config.appearance.docked_panels.clone(),
             gpu_allowed,
             history: config.history.clone(),
             alerts: config.alerts.clone(),
@@ -214,12 +245,80 @@ impl Default for PanelVisibility {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PanelId {
+    Load,
+    Cpu,
+    Cores,
+    Gpu,
+    Network,
+    Memory,
+    Storage,
+    Workspace,
+}
+
+impl PanelId {
+    pub fn label(self) -> &'static str {
+        match self {
+            PanelId::Load => "Load",
+            PanelId::Cpu => "CPU",
+            PanelId::Cores => "Cores",
+            PanelId::Gpu => "GPU",
+            PanelId::Network => "Network",
+            PanelId::Memory => "Memory",
+            PanelId::Storage => "Storage",
+            PanelId::Workspace => "Processes",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SplitRatio {
+    #[default]
+    Balanced,
+    LeftWide,
+    RightWide,
+}
+
+impl SplitRatio {
+    pub fn next(self) -> Self {
+        match self {
+            SplitRatio::Balanced => SplitRatio::LeftWide,
+            SplitRatio::LeftWide => SplitRatio::RightWide,
+            SplitRatio::RightWide => SplitRatio::Balanced,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SplitRatio::Balanced => "50/50",
+            SplitRatio::LeftWide => "65/35",
+            SplitRatio::RightWide => "35/65",
+        }
+    }
+
+    pub fn portions(self) -> (u16, u16) {
+        match self {
+            SplitRatio::Balanced => (1, 1),
+            SplitRatio::LeftWide => (13, 7),
+            SplitRatio::RightWide => (7, 13),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
     pub theme: String,
     pub layout_preset: String,
     pub compact_mode: bool,
+    pub transparent_background: bool,
+    pub window_opacity: f32,
+    pub split_ratio: SplitRatio,
+    pub contracted_panels: Vec<PanelId>,
+    pub docked_panels: Vec<PanelId>,
 }
 
 impl Default for AppearanceConfig {
@@ -228,6 +327,11 @@ impl Default for AppearanceConfig {
             theme: "tokyo-night".to_string(),
             layout_preset: "balanced".to_string(),
             compact_mode: false,
+            transparent_background: false,
+            window_opacity: DEFAULT_WINDOW_OPACITY,
+            split_ratio: SplitRatio::Balanced,
+            contracted_panels: Vec::new(),
+            docked_panels: Vec::new(),
         }
     }
 }
@@ -618,6 +722,8 @@ mod tests {
             config: None,
             interval: Some(1_000),
             no_gpu: true,
+            opaque: false,
+            opacity: None,
             export_json: None,
             export_csv: None,
             record_history: false,
@@ -641,6 +747,8 @@ mod tests {
             config: None,
             interval: Some(1),
             no_gpu: false,
+            opaque: false,
+            opacity: None,
             export_json: None,
             export_csv: None,
             record_history: false,
@@ -684,6 +792,11 @@ mod tests {
             theme = "nord"
             layout_preset = "minimal"
             compact_mode = true
+            transparent_background = false
+            window_opacity = 0.65
+            split_ratio = "left-wide"
+            contracted_panels = ["cores"]
+            docked_panels = ["gpu", "network"]
 
             [history]
             enabled = true
@@ -731,6 +844,14 @@ mod tests {
             LayoutPreset::Minimal
         );
         assert!(config.appearance.compact_mode);
+        assert!(!config.appearance.transparent_background);
+        assert!((config.appearance.window_opacity - 0.65).abs() < f32::EPSILON);
+        assert_eq!(config.appearance.split_ratio, SplitRatio::LeftWide);
+        assert_eq!(config.appearance.contracted_panels, vec![PanelId::Cores]);
+        assert_eq!(
+            config.appearance.docked_panels,
+            vec![PanelId::Gpu, PanelId::Network]
+        );
         assert!(config.history.enabled);
         assert_eq!(config.history.interval_seconds, 30);
         assert_eq!(config.history.retention_samples, 12);
@@ -774,6 +895,9 @@ mod tests {
                 theme: "high-contrast".to_string(),
                 layout_preset: "focus-processes".to_string(),
                 compact_mode: true,
+                transparent_background: true,
+                window_opacity: 0.72,
+                ..AppearanceConfig::default()
             },
             ..RustTopConfig::default()
         };
@@ -781,6 +905,8 @@ mod tests {
             config: None,
             interval: None,
             no_gpu: false,
+            opaque: false,
+            opacity: None,
             export_json: None,
             export_csv: None,
             record_history: false,
@@ -817,6 +943,8 @@ mod tests {
             config: None,
             interval: None,
             no_gpu: true,
+            opaque: true,
+            opacity: Some(0.5),
             export_json: None,
             export_csv: None,
             record_history: false,
@@ -830,6 +958,8 @@ mod tests {
 
         assert!(!runtime.panels.gpu);
         assert!(!runtime.gpu_allowed);
+        assert!(!runtime.transparent_background);
+        assert!((runtime.window_opacity - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]

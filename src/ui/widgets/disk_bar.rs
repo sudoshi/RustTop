@@ -1,27 +1,32 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Stroke};
-use iced::widget::{column, container, row, text, Space};
-use iced::{mouse, Element, Length, Padding, Point, Radians, Rectangle, Renderer, Theme};
+use iced::font::{Font, Weight};
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, LineCap, Path, Stroke};
+use iced::widget::{column, container, row, scrollable, text, Space};
+use iced::{mouse, Color, Element, Length, Padding, Point, Radians, Rectangle, Renderer, Theme};
 
 use crate::metrics::disk::{DiskInfo, DiskMetrics};
 use crate::metrics::units::{format_binary_bytes, format_binary_rate};
-use crate::theme::colors;
+use crate::theme::colors::{lerp_color, with_alpha};
+use crate::theme::glass::{glass_pill_style, glass_scrollable_style, INNER_RADIUS, PILL_RADIUS};
+use crate::theme::GlassPalette;
 
 #[derive(Debug)]
-struct DiskGauge {
+struct DiskDonutGauge {
     percent: f32,
+    palette: GlassPalette,
 }
 
-impl DiskGauge {
-    fn new(percent: f32) -> Self {
+impl DiskDonutGauge {
+    fn new(percent: f32, palette: GlassPalette) -> Self {
         Self {
             percent: percent.clamp(0.0, 100.0),
+            palette,
         }
     }
 }
 
-impl<Message> canvas::Program<Message> for DiskGauge {
+impl<Message> canvas::Program<Message> for DiskDonutGauge {
     type State = ();
 
     fn draw(
@@ -35,167 +40,204 @@ impl<Message> canvas::Program<Message> for DiskGauge {
         let mut frame = Frame::new(renderer, bounds.size());
         let w = bounds.width;
         let h = bounds.height;
-        let radius = ((w.min(h) - 16.0) / 2.0).max(18.0);
+        let radius = ((w.min(h) - 10.0) / 2.0).max(15.0);
         let center = Point::new(w / 2.0, h / 2.0);
+        let ring_w = 4.5;
         let percent = self.percent.clamp(0.0, 100.0);
-        let used_color = colors::heat_color(percent);
-        let available_color = colors::with_alpha(colors::ACCENT_GREEN, 0.22);
+        let used_color = self.palette.heat_color(percent);
 
-        let available_slice = Path::circle(center, radius);
-        frame.fill(&available_slice, available_color);
+        // Flat frosted circular backdrop
+        let disc = Path::circle(center, radius + ring_w * 0.6);
+        frame.fill(&disc, with_alpha(self.palette.track_bg, 0.52));
+        frame.stroke(
+            &disc,
+            Stroke::default()
+                .with_color(with_alpha(self.palette.glass_specular, 0.14))
+                .with_width(0.8),
+        );
 
+        // Recessed track ring
+        let track = Path::circle(center, radius);
+        frame.stroke(
+            &track,
+            Stroke::default()
+                .with_color(with_alpha(self.palette.glass_specular, 0.10))
+                .with_width(ring_w),
+        );
+
+        // Crisp precision donut arc (zero neon glow)
         let start = -FRAC_PI_2;
-        if percent > 0.0 {
-            let end = start + TAU * (percent / 100.0);
-            if percent >= 99.95 {
-                frame.fill(&Path::circle(center, radius), used_color);
-            } else {
-                frame.fill(&pie_slice(center, radius, start, end), used_color);
+        if percent > 0.2 {
+            let sweep = (TAU * (percent / 100.0)).min(TAU - 0.001);
+            let arc_path = Path::new(|builder| {
+                builder.arc(canvas::path::Arc {
+                    center,
+                    radius,
+                    start_angle: Radians(start),
+                    end_angle: Radians(start + sweep),
+                });
+            });
 
-                let separator = Path::line(center, point_on_circle(center, radius, end));
-                frame.stroke(
-                    &separator,
-                    Stroke::default()
-                        .with_color(colors::with_alpha(colors::SURFACE, 0.8))
-                        .with_width(1.0),
-                );
-            }
+            frame.stroke(
+                &arc_path,
+                Stroke::default()
+                    .with_color(used_color)
+                    .with_width(ring_w)
+                    .with_line_cap(LineCap::Round),
+            );
         }
 
-        let border = Path::circle(center, radius);
-        frame.stroke(
-            &border,
-            Stroke::default()
-                .with_color(colors::SURFACE_BORDER)
-                .with_width(1.0),
-        );
+        frame.fill_text(canvas::Text {
+            content: format!("{percent:.0}%"),
+            position: center,
+            color: lerp_color(used_color, Color::WHITE, 0.25),
+            size: iced::Pixels(10.5),
+            font: Font {
+                weight: Weight::Bold,
+                ..Font::DEFAULT
+            },
+            horizontal_alignment: iced::alignment::Horizontal::Center,
+            vertical_alignment: iced::alignment::Vertical::Center,
+            ..canvas::Text::default()
+        });
 
         vec![frame.into_geometry()]
     }
 }
 
-pub fn disk_view<'a, Message: 'a>(disks: &'a DiskMetrics) -> Element<'a, Message> {
-    let title = text("Disks").size(14).color(colors::ACCENT_ORANGE);
+pub fn disk_summary(disks: &DiskMetrics) -> String {
+    let visible: Vec<_> = disks.disks.iter().filter(|d| d.total_space > 0).collect();
+    if let Some(root) = visible.first() {
+        format!("{:.0}% • {} mounts", root.usage_percent, visible.len())
+    } else {
+        "0 mounts".to_string()
+    }
+}
+
+/// Frameless Storage body hosted inside a unified `glass_panel_frame`.
+pub fn disk_body<'a, Message: 'a>(
+    disks: &'a DiskMetrics,
+    palette: GlassPalette,
+) -> Element<'a, Message> {
     let visible_disks: Vec<_> = disks
         .disks
         .iter()
         .filter(|disk| disk.total_space > 0)
         .collect();
 
-    let mut content = column![title].spacing(8);
-
     if visible_disks.is_empty() {
-        content = content.push(text("No disks detected").size(12).color(colors::TEXT_DIM));
-    } else {
-        for disk in visible_disks {
-            content = content.push(disk_row_view::<Message>(disk));
-        }
+        return text("No disks detected")
+            .size(12)
+            .color(palette.text_dim)
+            .into();
     }
 
-    container(content)
-        .padding(Padding::from([8, 12]))
-        .style(|_theme: &Theme| container::Style {
-            background: Some(colors::SURFACE.into()),
-            border: iced::Border {
-                color: colors::SURFACE_BORDER,
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        })
+    let mut rows = column![].spacing(6);
+    for disk in visible_disks {
+        rows = rows.push(disk_row_view::<Message>(disk, palette));
+    }
+
+    scrollable(rows)
+        .style(move |_theme, status| glass_scrollable_style(palette, status))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
 }
 
-fn disk_row_view<'a, Message: 'a>(disk: &'a DiskInfo) -> Element<'a, Message> {
+fn disk_row_view<'a, Message: 'a>(
+    disk: &'a DiskInfo,
+    palette: GlassPalette,
+) -> Element<'a, Message> {
     let used = format_binary_bytes(disk.used_space);
     let total = format_binary_bytes(disk.total_space);
     let available = format_binary_bytes(disk.available_space);
     let fs_type = if disk.fs_type.trim().is_empty() {
-        "unknown"
+        "fs"
     } else {
         disk.fs_type.as_str()
     };
-    let pressure_color = colors::heat_color(disk.usage_percent);
+    let pressure_color = palette.heat_color(disk.usage_percent);
+
+    let fs_pill = container(text(fs_type).size(9.5).color(palette.text_secondary))
+        .padding(Padding::from([1, 6]))
+        .style(move |_theme: &Theme| {
+            glass_pill_style(palette, palette.text_secondary, PILL_RADIUS)
+        });
 
     let details = column![
         row![
             text(compact_mount_label(&disk.mount_point))
                 .size(12)
-                .color(colors::TEXT_PRIMARY),
+                .font(Font {
+                    weight: Weight::Semibold,
+                    ..Font::DEFAULT
+                })
+                .color(palette.text_primary),
             Space::with_width(Length::Fill),
-            text(fs_type).size(10).color(colors::TEXT_DIM),
+            fs_pill,
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(iced::Alignment::Center),
         row![
             text(format!("{used} / {total}"))
-                .size(11)
-                .color(colors::TEXT_SECONDARY),
+                .size(10.5)
+                .color(palette.text_secondary),
             Space::with_width(Length::Fill),
-            text(format!("{:.0}% used", disk.usage_percent))
-                .size(11)
-                .color(pressure_color),
+            text(format!("{available} free")).size(10).color(lerp_color(
+                pressure_color,
+                palette.text_secondary,
+                0.35
+            )),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(iced::Alignment::Center),
         row![
-            text(format!("{available} free"))
+            text(format!("R {}", format_binary_rate(disk.read_rate)))
                 .size(10)
-                .color(colors::TEXT_DIM),
-            Space::with_width(Length::Fill),
-            text(format!(
-                "R {}  W {}",
-                format_binary_rate(disk.read_rate),
-                format_binary_rate(disk.write_rate),
-            ))
-            .size(10)
-            .color(colors::TEXT_DIM),
+                .color(palette.net_rx_color),
+            text("•").size(10).color(palette.text_dim),
+            text(format!("W {}", format_binary_rate(disk.write_rate)))
+                .size(10)
+                .color(palette.accent_orange),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(iced::Alignment::Center),
     ]
-    .spacing(3)
+    .spacing(2)
     .width(Length::Fill);
 
-    row![disk_gauge_view::<Message>(disk.usage_percent), details]
-        .spacing(10)
+    container(
+        row![
+            disk_gauge_view::<Message>(disk.usage_percent, palette),
+            details
+        ]
+        .spacing(8)
         .align_y(iced::Alignment::Center)
-        .width(Length::Fill)
-        .into()
-}
-
-fn disk_gauge_view<'a, Message: 'a>(percent: f32) -> Element<'a, Message> {
-    Canvas::new(DiskGauge::new(percent))
-        .width(Length::Fixed(74.0))
-        .height(Length::Fixed(74.0))
-        .into()
-}
-
-fn pie_slice(center: Point, radius: f32, start: f32, end: f32) -> Path {
-    Path::new(|builder| {
-        builder.move_to(center);
-        builder.line_to(point_on_circle(center, radius, start));
-        builder.arc(canvas::path::Arc {
-            center,
-            radius,
-            start_angle: Radians(start),
-            end_angle: Radians(end),
-        });
-        builder.close();
-    })
-}
-
-fn point_on_circle(center: Point, radius: f32, angle: f32) -> Point {
-    Point::new(
-        center.x + radius * angle.cos(),
-        center.y + radius * angle.sin(),
+        .width(Length::Fill),
     )
+    .padding(Padding::from([5, 9]))
+    .style(move |_theme: &Theme| container::Style {
+        background: Some(with_alpha(palette.track_bg, palette.surface_alpha(0.32)).into()),
+        border: iced::Border {
+            color: with_alpha(palette.glass_specular, 0.12),
+            width: 1.0,
+            radius: INNER_RADIUS.into(),
+        },
+        ..Default::default()
+    })
+    .width(Length::Fill)
+    .into()
+}
+
+fn disk_gauge_view<'a, Message: 'a>(percent: f32, palette: GlassPalette) -> Element<'a, Message> {
+    Canvas::new(DiskDonutGauge::new(percent, palette))
+        .width(Length::Fixed(48.0))
+        .height(Length::Fixed(48.0))
+        .into()
 }
 
 fn compact_mount_label(mount_point: &str) -> String {
-    const MAX_CHARS: usize = 22;
+    const MAX_CHARS: usize = 20;
 
     if mount_point.chars().count() <= MAX_CHARS {
         return mount_point.to_string();
