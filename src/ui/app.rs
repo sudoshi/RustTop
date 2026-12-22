@@ -738,10 +738,16 @@ impl RustTop {
             PanelId::Cpu => {
                 let cpu_history = m.cpu.history.values();
                 let body = graph_body_view(&cpu_history, 100.0, palette.cpu_color, palette);
+                let side_by_side = !focused && self.is_panel_visible(PanelId::Memory);
+                let title = if side_by_side {
+                    "CPU".to_string()
+                } else {
+                    format!("CPU — {}", m.cpu.brand)
+                };
                 glass_panel_frame(
                     PanelChrome {
                         id,
-                        title: format!("CPU — {}", m.cpu.brand),
+                        title,
                         accent: palette.cpu_color,
                         summary: Some(format!("{:.1}%", m.cpu.global_usage)),
                         extra_header: None,
@@ -1032,16 +1038,55 @@ impl RustTop {
                     has_left = true;
                 }
 
+                // CPU + Memory side-by-side row (each reclaims full width if the other is docked)
+                let mut cpu_mem_row = Row::new().spacing(panel_spacing);
+                let mut has_cpu_mem = false;
+                let mut cpu_mem_all_contracted = true;
+
                 if self.is_panel_visible(PanelId::Cpu) {
-                    let cpu_height = if self.is_contracted(PanelId::Cpu) {
+                    let cpu_contracted = self.is_contracted(PanelId::Cpu);
+                    if !cpu_contracted {
+                        cpu_mem_all_contracted = false;
+                    }
+                    cpu_mem_row = cpu_mem_row.push(
+                        container(self.build_panel(PanelId::Cpu, palette, false))
+                            .width(Length::FillPortion(1))
+                            .height(if cpu_contracted {
+                                Length::Shrink
+                            } else {
+                                Length::Fill
+                            }),
+                    );
+                    has_cpu_mem = true;
+                }
+
+                if self.is_panel_visible(PanelId::Memory) {
+                    let mem_contracted = self.is_contracted(PanelId::Memory);
+                    if !mem_contracted {
+                        cpu_mem_all_contracted = false;
+                    }
+                    cpu_mem_row = cpu_mem_row.push(
+                        container(self.build_panel(PanelId::Memory, palette, false))
+                            .width(Length::FillPortion(1))
+                            .height(if mem_contracted {
+                                Length::Shrink
+                            } else {
+                                Length::Fill
+                            }),
+                    );
+                    has_cpu_mem = true;
+                }
+
+                if has_cpu_mem {
+                    let row_height = if cpu_mem_all_contracted {
                         Length::Shrink
                     } else {
                         Length::FillPortion(3)
                     };
                     left_panel = left_panel.push(
-                        container(self.build_panel(PanelId::Cpu, palette, false))
+                        container(cpu_mem_row)
                             .width(Length::Fill)
-                            .height(cpu_height),
+                            .height(row_height),
                     );
                     has_left = true;
                 }
@@ -1074,7 +1119,7 @@ impl RustTop {
                     has_left = true;
                 }
 
-                // Dynamic bottom row: collapses sub-columns completely when docked so siblings expand 100%
+                // Dynamic bottom row: Network and full-height Storage side-by-side
                 let mut bottom_row = Row::new().spacing(panel_spacing);
                 let mut has_bottom_content = false;
                 let mut bottom_all_contracted = true;
@@ -1084,40 +1129,16 @@ impl RustTop {
                     if !net_contracted {
                         bottom_all_contracted = false;
                     }
-                    let net_height = if net_contracted {
-                        Length::Shrink
-                    } else {
-                        Length::Fill
-                    };
                     bottom_row = bottom_row.push(
                         container(self.build_panel(PanelId::Network, palette, false))
                             .width(Length::FillPortion(1))
-                            .height(net_height),
-                    );
-                    has_bottom_content = true;
-                }
-
-                let mut metrics_column = Column::new()
-                    .spacing(panel_spacing)
-                    .width(Length::FillPortion(1))
-                    .height(Length::Fill);
-                let mut has_metrics_column = false;
-
-                if self.is_panel_visible(PanelId::Memory) {
-                    let mem_contracted = self.is_contracted(PanelId::Memory);
-                    if !mem_contracted {
-                        bottom_all_contracted = false;
-                    }
-                    metrics_column = metrics_column.push(
-                        container(self.build_panel(PanelId::Memory, palette, false))
-                            .width(Length::Fill)
-                            .height(if mem_contracted {
+                            .height(if net_contracted {
                                 Length::Shrink
                             } else {
-                                Length::FillPortion(5)
+                                Length::Fill
                             }),
                     );
-                    has_metrics_column = true;
+                    has_bottom_content = true;
                 }
 
                 if self.is_panel_visible(PanelId::Storage) {
@@ -1125,20 +1146,15 @@ impl RustTop {
                     if !disk_contracted {
                         bottom_all_contracted = false;
                     }
-                    metrics_column = metrics_column.push(
+                    bottom_row = bottom_row.push(
                         container(self.build_panel(PanelId::Storage, palette, false))
-                            .width(Length::Fill)
+                            .width(Length::FillPortion(1))
                             .height(if disk_contracted {
                                 Length::Shrink
                             } else {
-                                Length::FillPortion(6)
+                                Length::Fill
                             }),
                     );
-                    has_metrics_column = true;
-                }
-
-                if has_metrics_column {
-                    bottom_row = bottom_row.push(metrics_column);
                     has_bottom_content = true;
                 }
 
