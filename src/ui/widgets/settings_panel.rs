@@ -14,6 +14,11 @@ pub fn settings_panel_view(
     palette: GlassPalette,
 ) -> Element<'_, Message> {
     let opacity_pct = (settings.window_opacity * 100.0).round() as u32;
+    let window_size_label = format!("{:.0}×{:.0}", settings.window.width, settings.window.height);
+    let window_size_label = format!(
+        "{:.0}×{:.0}",
+        settings.window.width, settings.window.height
+    );
 
     let mut content = row![
         text("Customize")
@@ -47,6 +52,10 @@ pub fn settings_panel_view(
             .style(move |_theme: &Theme, status| {
                 glass_button_style(palette, false, palette.accent_blue, status)
             }),
+        text(window_size_label).size(10.5).color(palette.text_dim),
+        text(window_size_label)
+            .size(10.5)
+            .color(palette.text_dim),
         Space::with_width(Length::Fill),
     ]
     .spacing(6)

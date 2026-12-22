@@ -1,10 +1,10 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use iced::font::{Font, Weight};
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::scrollable::{self, AbsoluteOffset};
 use iced::widget::{button, column, container, row, text, text_input, Column, Row};
-use iced::{Color, Element, Length, Padding, Subscription, Theme};
+use iced::{window, Color, Element, Length, Padding, Size, Subscription, Theme};
 
 use crate::alerts::{Alert, AlertEngine};
 use crate::config::{
@@ -64,6 +64,8 @@ pub enum Message {
     UndockPanel(PanelId),
     RestoreAllPanels,
     CycleSplitRatio,
+    WindowResized(Size),
+    WindowClosing,
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +112,7 @@ pub struct RustTop {
     show_settings: bool,
     right_panel: RightPanelView,
     focused_panel: Option<PanelId>,
+    window_size_dirty_since: Option<Instant>,
     last_history_write: Option<Instant>,
     alert_engine: AlertEngine,
     active_alerts: Vec<Alert>,
@@ -136,6 +139,7 @@ impl RustTop {
             show_settings: false,
             right_panel: RightPanelView::Processes,
             focused_panel: None,
+            window_size_dirty_since: None,
             last_history_write: None,
             alert_engine: AlertEngine::new(),
             active_alerts: Vec::new(),
@@ -187,6 +191,7 @@ impl RustTop {
                     Instant::now(),
                 );
                 self.persist_history_if_due();
+                self.flush_window_size_if_due(false);
                 if let Some(task) = scroll_task {
                     return task;
                 }
@@ -292,6 +297,12 @@ impl RustTop {
             Message::CycleSplitRatio => {
                 self.cycle_split_ratio();
             }
+            Message::WindowResized(size) => {
+                self.record_window_resize(size);
+            }
+            Message::WindowClosing => {
+                self.flush_window_size_if_due(true);
+            }
         }
         iced::Task::none()
     }
@@ -299,6 +310,7 @@ impl RustTop {
     fn handle_key_action(&mut self, action: KeyAction) -> iced::Task<Message> {
         match action {
             KeyAction::Quit => {
+                self.flush_window_size_if_due(true);
                 std::process::exit(0);
             }
             KeyAction::FocusFilter => {
@@ -682,6 +694,40 @@ impl RustTop {
             eprintln!("{error}");
         } else {
             self.last_history_write = Some(now);
+        }
+    }
+
+    fn record_window_resize(&mut self, size: Size) {
+        if !size.width.is_finite()
+            || !size.height.is_finite()
+            || size.width < 100.0
+            || size.height < 100.0
+        {
+            return;
+        }
+
+        let width = size.width.round().max(self.settings.window.min_width);
+        let height = size.height.round().max(self.settings.window.min_height);
+        if (self.settings.window.width - width).abs() < 0.5
+            && (self.settings.window.height - height).abs() < 0.5
+        {
+            return;
+        }
+
+        self.settings.window.width = width;
+        self.settings.window.height = height;
+        self.settings.config.window.width = width;
+        self.settings.config.window.height = height;
+        self.window_size_dirty_since = Some(Instant::now());
+    }
+
+    fn flush_window_size_if_due(&mut self, force: bool) {
+        let Some(since) = self.window_size_dirty_since else {
+            return;
+        };
+        if force || since.elapsed() >= Duration::from_millis(400) {
+            self.window_size_dirty_since = None;
+            self.persist_config();
         }
     }
 
@@ -1324,6 +1370,8 @@ impl RustTop {
         Subscription::batch([
             iced::time::every(self.settings.refresh_interval).map(|_| Message::Tick),
             keyboard::on_key_press(handle_key_press),
+            window::resize_events().map(|(_id, size)| Message::WindowResized(size)),
+            window::close_requests().map(|_id| Message::WindowClosing),
         ])
     }
 
@@ -1341,6 +1389,12 @@ impl RustTop {
             },
             text_color: palette.text_primary,
         }
+    }
+}
+
+impl Drop for RustTop {
+    fn drop(&mut self) {
+        self.flush_window_size_if_due(true);
     }
 }
 
