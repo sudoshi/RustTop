@@ -26,7 +26,7 @@
 
 RustTop is a desktop system monitor for Linux, macOS, and Windows. It pairs a GPU-accelerated `iced` interface with Rust-native collectors for CPU, memory, disk, network, process, GPU, battery, and sensor data.
 
-The default dashboard is designed for real-time triage: large speedometer gauges show CPU, GPU, and memory pressure; detailed CPU, GPU, network, memory, and disk panels stay visible in the main window; and the right rail can switch between process inspection and thermal sensor detail.
+The default dashboard is designed for real-time triage: gauges across the top show CPU, GPU, and memory pressure; detailed CPU, memory, per-core, GPU, network, and storage panels sit below them; and the right rail switches between processes and thermal sensors. Any panel can be contracted, maximized, or docked, and the rest reflow to use the space.
 
 ## Current Release
 
@@ -41,19 +41,19 @@ Release builds are produced by GitHub Actions from tags matching `v*`:
 
 ## Features
 
-- **System Load Gauges** - CPU, GPU, and system memory are shown side by side at the top of the app with speedometer-style gauges, colored green/yellow/red pressure bands, and live needles.
-- **CPU** - Full-width utilization history plus a btop-style per-core panel. The layout reserves enough height for all visible cores before lower-priority GPU content.
-- **Memory** - Dedicated system memory graph with percentage and used/total stats placed under the memory label. The memory panel sits above disk usage in the lower metrics column.
+- **System Load Gauges** - CPU, GPU, and system memory are shown side by side at the top of the app as radial gauges with live percentages and warning bands.
+- **CPU** - Utilization history plus a btop-style per-core panel with usage bars, activity dots, and average/peak readings.
+- **Memory** - Memory history graph beside the CPU panel, with percentage and amount used in the panel header.
 - **GPU** - Linux AMD discovery via sysfs, NVIDIA discovery through NVML, Intel Linux detection baselines, and macOS IOKit support. The panel shows VRAM, temperature, clock, power, fan RPM where available, and utilization history.
-- **Disks** - Each mounted disk is represented by a text-free used-vs-available pie display plus mount point, filesystem, used/total space, free space, and read/write throughput details.
-- **Network** - Download and upload rates with compact sparklines. Network remains prioritized over lower-urgency sensor details in the default layout.
+- **Storage** - Each mounted disk has a donut gauge showing percentage used, plus mount point, filesystem, used/total space, free space, and read/write throughput.
+- **Network** - Download and upload rates with compact sparklines.
 - **Battery** - Battery status is represented in the header as a compact battery-shaped indicator with the percentage inside it when battery data is available.
 - **Sensors** - Thermal readings from `sysinfo::Components` are available in the right-side Sensors view.
 - **Processes** - Sortable process table with filter input, match highlighting, saved filters, tree/detail modes, configurable signal actions, keyboard navigation, persisted column presets, and virtualized scrolling for large hosts.
 - **Processes/Sensors Toggle** - The right rail can switch between the process table and sensors, keeping the primary dashboard dense without hiding disk or network panels.
 - **Panel Controls** - Contract, maximize, or dock individual panels; the remaining panels reflow to fill the space, and docked panels keep live readings in a dock bar.
 - **Glass Appearance** - Charcoal glass surfaces with selectable themes, a transparency toggle, and adjustable opacity.
-- **Settings + Layouts** - In-app settings strip for layout presets, compact mode, theme cycling, alert enablement, and process-table column presets.
+- **Settings + Layouts** - In-app Customize strip (`,`) for layout presets, column split, theme, transparency, opacity, compact mode, and alerts.
 - **History, Alerts, and Exports** - Persistent JSONL history, sustained-threshold alert evaluation, JSON/CSV snapshots, and incident bundle export for scripts, reports, and troubleshooting.
 - **Optional Local API** - Default-off HTTP API with versioned JSON snapshots, active alerts, health checks, and Prometheus text metrics. Loopback is the safe default; non-loopback binds require a bearer token.
 - **Adaptive Desktop Layout** - Panels use proportional sizing, rounded containers, and a compact 1200x800 default window with an 800x500 minimum. Column split (50/50, 65/35, 35/65) and window size are remembered between sessions.
@@ -187,7 +187,7 @@ curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/metrics
 | Shortcut | Action |
 |----------|--------|
 | `q` | Quit |
-| `,` | Toggle settings |
+| `,` | Toggle the Customize strip |
 | `/` | Focus process filter |
 | `Esc` | Clear filter/selection |
 | `Up` / `Down` | Select process |
@@ -224,6 +224,11 @@ interval_ms = 500
 theme = "tokyo-night"
 layout_preset = "balanced"
 compact_mode = false
+transparent_background = false
+window_opacity = 0.78        # 0.25 to 1.0
+split_ratio = "balanced"     # balanced, left-wide, right-wide
+contracted_panels = []
+docked_panels = []           # e.g. ["gpu", "network"]
 
 [panels]
 cpu = true
@@ -302,20 +307,23 @@ src/
 │   └── units.rs               # Shared binary byte/rate formatting
 ├── theme/
 │   ├── colors.rs              # Palette, alpha helpers, heat colors
+│   ├── glass.rs               # Glass surface, button, and pill styles
 │   └── mod.rs                 # Custom iced theme definitions
 └── ui/
     ├── app.rs                 # Main app state, update, layout, subscriptions
     └── widgets/
         ├── cpu_cores.rs       # Per-core bars and activity dots
-        ├── disk_bar.rs        # Disk pie displays and capacity details
+        ├── disk_bar.rs        # Disk donut gauges and capacity details
         ├── gpu_view.rs        # VRAM, GPU stats, utilization graph
         ├── graph.rs           # Canvas sparkline graphs
         ├── header.rs          # Host summary and header battery indicator
+        ├── liquid_glass.rs    # Translucent glass container widget
         ├── network_view.rs    # RX/TX sparklines
+        ├── panel.rs           # Panel header controls and dock bar
         ├── power_sensors.rs   # Sensor panel
         ├── process_table.rs   # Sortable/filterable virtualized process table
         ├── settings_panel.rs  # Layout/theme/compact/settings controls
-        └── utilization_gauges.rs # CPU/GPU/memory speedometer gauges
+        └── utilization_gauges.rs # CPU/GPU/memory radial gauges
 ```
 
 The intended boundary is simple: `metrics/` collects and normalizes data, `ui/widgets/` renders data, and `app.rs` coordinates state, input, refresh, history persistence, and layout.
