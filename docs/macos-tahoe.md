@@ -263,7 +263,7 @@ Packaging environment variables:
   `dist/RustTopTahoe-<Cargo.toml version>-macos.zip`.
 - `RUSTTOP_TAHOE_PACKAGE_DMG=1`: create
   `dist/RustTopTahoe-<Cargo.toml version>-macos.dmg` with the app and an
-  `/Applications` symlink.
+  `/Applications` symlink. The DMG is signed when a signing identity is set.
 - `RUSTTOP_TAHOE_DIST_DIR`: optional output directory. Defaults to `dist`.
 - `RUSTTOP_TAHOE_PACKAGE_BASENAME`: optional artifact basename override.
 - Packaged artifacts always receive adjacent `.sha256` files.
@@ -288,6 +288,9 @@ Notary credentials can come from `RUSTTOP_TAHOE_NOTARY_PROFILE` or from
 `RUSTTOP_TAHOE_NOTARY_PASSWORD`. The script also accepts `APPLE_ID`,
 `APPLE_TEAM_ID`, and `APPLE_APP_SPECIFIC_PASSWORD` for compatibility with common
 release shells.
+
+Alternatively, set `RUSTTOP_TAHOE_NOTARY_TOOL=asc` to submit through the `asc`
+CLI and its stored App Store Connect API key instead of `notarytool`.
 
 When `RUSTTOP_TAHOE_NOTARIZE=1` is set, the script submits a temporary zip of
 the signed app bundle. When `RUSTTOP_TAHOE_STAPLE=1` is also set, it staples and

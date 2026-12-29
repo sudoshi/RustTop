@@ -29,6 +29,7 @@ PACKAGE_ZIP="${RUSTTOP_TAHOE_PACKAGE_ZIP:-0}"
 PACKAGE_DMG="${RUSTTOP_TAHOE_PACKAGE_DMG:-0}"
 NOTARIZE="${RUSTTOP_TAHOE_NOTARIZE:-0}"
 STAPLE="${RUSTTOP_TAHOE_STAPLE:-0}"
+NOTARY_TOOL="${RUSTTOP_TAHOE_NOTARY_TOOL:-notarytool}"
 NOTARY_PROFILE="${RUSTTOP_TAHOE_NOTARY_PROFILE:-}"
 NOTARY_APPLE_ID="${RUSTTOP_TAHOE_NOTARY_APPLE_ID:-${APPLE_ID:-}}"
 NOTARY_TEAM_ID="${RUSTTOP_TAHOE_NOTARY_TEAM_ID:-${APPLE_TEAM_ID:-}}"
@@ -295,7 +296,35 @@ run_codesign() {
     codesign "${args[@]}" "$@" "$path"
 }
 
+sign_dmg() {
+    local path="$1"
+    local args=(--force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID.dmg")
+
+    if [[ "$SIGN_IDENTITY" != "-" ]]; then
+        args+=(--timestamp)
+    fi
+    if [[ -n "$SIGN_KEYCHAIN" ]]; then
+        args+=(--keychain "$SIGN_KEYCHAIN")
+    fi
+
+    echo "Signing DMG: $path"
+    codesign "${args[@]}" "$path"
+    codesign --verify --strict --verbose=2 "$path"
+}
+
 require_notary_credentials() {
+    case "$NOTARY_TOOL" in
+        asc)
+            # asc uses its own stored App Store Connect API key.
+            require_command asc
+            return 0
+            ;;
+        notarytool) ;;
+        *)
+            die "unsupported RUSTTOP_TAHOE_NOTARY_TOOL '$NOTARY_TOOL'; use notarytool or asc"
+            ;;
+    esac
+
     if [[ -n "$NOTARY_PROFILE" ]]; then
         return 0
     fi
@@ -311,6 +340,20 @@ require_notary_credentials() {
 notarize_artifact() {
     local artifact="$1"
     local args=(notarytool submit "$artifact" --wait)
+    local result
+
+    if [[ "$NOTARY_TOOL" == "asc" ]]; then
+        echo "Submitting for notarization with asc: $artifact"
+        result="$(asc notarization submit --file "$artifact" --wait --output json)" || {
+            printf '%s\n' "$result" >&2
+            die "notarization failed for '$artifact'"
+        }
+        printf '%s\n' "$result"
+        if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"Accepted"' <<<"$result"; then
+            die "notarization was not accepted for '$artifact'"
+        fi
+        return 0
+    fi
 
     if [[ -n "$NOTARY_PROFILE" ]]; then
         args+=(--keychain-profile "$NOTARY_PROFILE")
@@ -584,6 +627,9 @@ package_dmg() {
         -format UDZO \
         -ov \
         "$dmg_path"
+    if signing_enabled; then
+        sign_dmg "$dmg_path"
+    fi
     PACKAGED_ARTIFACTS+=("$dmg_path")
 }
 
