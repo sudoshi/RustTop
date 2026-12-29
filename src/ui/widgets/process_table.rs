@@ -1,12 +1,18 @@
+use iced::font::{Font, Weight};
 use iced::widget::{
     button, column, container, row, scrollable, text, text_input, Column, Row, Space,
 };
-use iced::{Element, Length, Padding};
+use iced::{Background, Border, Color, Element, Length, Padding, Theme};
 
 use crate::config::ProcessColumnVisibility;
 use crate::metrics::memory::MemoryMetrics;
 use crate::metrics::process::{ProcessInfo, ProcessMetrics, SortField};
-use crate::theme::colors;
+use crate::theme::colors::{lerp_color, with_alpha};
+use crate::theme::glass::{
+    glass_button_style, glass_elevated_style, glass_input_style, glass_scrollable_style,
+    INNER_RADIUS,
+};
+use crate::theme::GlassPalette;
 use crate::ui::app::Message;
 
 const FILTER_INPUT_ID: &str = "process_filter";
@@ -32,6 +38,7 @@ pub struct ProcessTableViewOptions<'a> {
     pub scroll_y: f32,
     pub viewport_height: f32,
     pub show_details: bool,
+    pub palette: GlassPalette,
 }
 
 fn header_button<'a>(
@@ -39,64 +46,99 @@ fn header_button<'a>(
     field: SortField,
     current: &SortField,
     ascending: bool,
+    palette: GlassPalette,
 ) -> Element<'a, Message> {
-    let arrow = if *current == field {
+    let active = *current == field;
+    let arrow = if active {
         if ascending {
-            " ^"
+            " ▲"
         } else {
-            " v"
+            " ▼"
         }
     } else {
         ""
     };
 
     button(
-        text(format!("{}{}", label, arrow))
+        text(format!("{label}{arrow}"))
             .size(11)
-            .color(if *current == field {
-                colors::ACCENT_CYAN
+            .font(Font {
+                weight: if active {
+                    Weight::Semibold
+                } else {
+                    Weight::Medium
+                },
+                ..Font::DEFAULT
+            })
+            .color(if active {
+                lerp_color(palette.accent_cyan, Color::WHITE, 0.16)
             } else {
-                colors::TEXT_SECONDARY
+                palette.text_secondary
             }),
     )
     .on_press(Message::SortBy(field))
     .padding(Padding::from([2, 4]))
-    .style(|_theme: &iced::Theme, _status| button::Style {
-        background: None,
-        text_color: colors::TEXT_SECONDARY,
-        ..Default::default()
+    .style(move |_theme: &Theme, status| {
+        let hovered = matches!(status, button::Status::Hovered);
+        button::Style {
+            background: if hovered {
+                Some(Background::Color(with_alpha(palette.glass_specular, 0.10)))
+            } else {
+                None
+            },
+            text_color: if active {
+                palette.accent_cyan
+            } else if hovered {
+                palette.text_primary
+            } else {
+                palette.text_secondary
+            },
+            border: Border {
+                radius: 6.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
     })
     .into()
 }
 
-pub fn process_table_view<'a>(
+/// Frameless Process table body hosted inside the unified right-panel `glass_panel_frame`.
+pub fn process_table_body<'a>(
     processes: &'a ProcessMetrics,
     options: ProcessTableViewOptions<'a>,
 ) -> Element<'a, Message> {
-    let title_row = row![
-        text(if processes.tree_mode {
-            "Processes - Tree"
-        } else {
-            "Processes"
-        })
-        .size(14)
-        .color(colors::ACCENT_BLUE),
-        Space::with_width(Length::Fill),
-        text(format!("{} total", processes.total_count))
-            .size(11)
-            .color(colors::TEXT_DIM),
-    ]
-    .align_y(iced::Alignment::Center);
+    let palette = options.palette;
 
     let filter_input = text_input("Filter processes... (/ to focus)", &processes.filter)
         .id(text_input::Id::new(FILTER_INPUT_ID))
         .on_input(Message::FilterChanged)
         .size(12)
-        .padding(Padding::from([4, 8]))
+        .padding(Padding::from([6, 12]))
+        .style(move |_theme, status| glass_input_style(palette, status))
         .width(Length::Fill);
-    let saved_filter_row = saved_filter_bar(options.saved_filters, &processes.filter);
 
-    let mut headers = Row::new().spacing(4).padding(Padding::from([4, 8]));
+    let filter_bar = row![
+        filter_input,
+        button(text("Tree").size(10.5))
+            .on_press(Message::ToggleTreeMode)
+            .padding(Padding::from([5, 9]))
+            .style(move |_theme: &Theme, status| {
+                glass_button_style(palette, processes.tree_mode, palette.accent_blue, status)
+            }),
+        button(text("Details").size(10.5))
+            .on_press(Message::ToggleProcessDetails)
+            .padding(Padding::from([5, 9]))
+            .style(move |_theme: &Theme, status| {
+                glass_button_style(palette, options.show_details, palette.accent_cyan, status)
+            }),
+    ]
+    .spacing(5)
+    .align_y(iced::Alignment::Center);
+
+    let saved_filter_row = saved_filter_bar(options.saved_filters, &processes.filter, palette);
+
+    let mut headers = Row::new().spacing(4).padding(Padding::from([5, 8]));
 
     if options.columns.pid {
         headers = headers.push(
@@ -105,8 +147,9 @@ pub fn process_table_view<'a>(
                 SortField::Pid,
                 &processes.sort_field,
                 processes.sort_ascending,
+                palette,
             ))
-            .width(Length::Fixed(70.0)),
+            .width(Length::Fixed(58.0)),
         );
     }
 
@@ -116,6 +159,7 @@ pub fn process_table_view<'a>(
             SortField::Name,
             &processes.sort_field,
             processes.sort_ascending,
+            palette,
         ))
         .width(Length::Fill),
     );
@@ -127,8 +171,9 @@ pub fn process_table_view<'a>(
                 SortField::Cpu,
                 &processes.sort_field,
                 processes.sort_ascending,
+                palette,
             ))
-            .width(Length::Fixed(70.0)),
+            .width(Length::Fixed(56.0)),
         );
     }
 
@@ -139,8 +184,9 @@ pub fn process_table_view<'a>(
                 SortField::Memory,
                 &processes.sort_field,
                 processes.sort_ascending,
+                palette,
             ))
-            .width(Length::Fixed(90.0)),
+            .width(Length::Fixed(92.0)),
         );
     }
 
@@ -151,8 +197,9 @@ pub fn process_table_view<'a>(
                 SortField::Status,
                 &processes.sort_field,
                 processes.sort_ascending,
+                palette,
             ))
-            .width(Length::Fixed(80.0)),
+            .width(Length::Fixed(72.0)),
         );
     }
 
@@ -161,12 +208,14 @@ pub fn process_table_view<'a>(
         .align_y(iced::Alignment::Center);
 
     let header_container = container(headers)
-        .style(|_theme: &iced::Theme| container::Style {
-            background: Some(colors::SURFACE_LIGHT.into()),
-            border: iced::Border {
-                color: colors::SURFACE_BORDER,
-                width: 0.0,
-                radius: 4.0.into(),
+        .style(move |_theme: &Theme| container::Style {
+            background: Some(
+                with_alpha(palette.glass_elevated, palette.surface_alpha(0.38)).into(),
+            ),
+            border: Border {
+                color: with_alpha(palette.glass_specular, 0.14),
+                width: 1.0,
+                radius: INNER_RADIUS.into(),
             },
             ..Default::default()
         })
@@ -188,25 +237,15 @@ pub fn process_table_view<'a>(
         let is_filter_match =
             !processes.filter.is_empty() && process_matches_filter(proc_info, &processes.filter);
 
-        let bg = if is_selected {
-            colors::ACCENT_BLUE_DIM
-        } else if is_filter_match {
-            colors::with_alpha(colors::ACCENT_YELLOW, 0.12)
-        } else if idx.is_multiple_of(2) {
-            colors::SURFACE
-        } else {
-            colors::SURFACE_LIGHT
-        };
-
         let name_color = if field_contains_filter(&proc_info.name, &processes.filter) {
-            colors::ACCENT_YELLOW
+            palette.accent_yellow
         } else if is_selected {
-            colors::ACCENT_CYAN
+            lerp_color(palette.accent_cyan, Color::WHITE, 0.25)
         } else {
-            colors::TEXT_PRIMARY
+            palette.text_primary
         };
 
-        let cpu_color = colors::heat_color(proc_info.cpu_usage.min(100.0));
+        let cpu_color = palette.heat_color(proc_info.cpu_usage.min(100.0));
 
         let process_name = if proc_info.user.is_empty() {
             proc_info.name.clone()
@@ -235,12 +274,12 @@ pub fn process_table_view<'a>(
                     if !processes.filter.is_empty()
                         && proc_info.pid.to_string().contains(&processes.filter)
                     {
-                        colors::ACCENT_YELLOW
+                        palette.accent_yellow
                     } else {
-                        colors::TEXT_DIM
+                        palette.text_dim
                     },
                 ))
-                .width(Length::Fixed(70.0)),
+                .width(Length::Fixed(58.0)),
             );
         }
 
@@ -248,7 +287,17 @@ pub fn process_table_view<'a>(
             container(
                 row![
                     Space::with_width(Length::Fixed((proc_info.depth * 14) as f32)),
-                    text(process_name).size(11).color(name_color),
+                    text(process_name)
+                        .size(11.5)
+                        .font(Font {
+                            weight: if is_selected {
+                                Weight::Semibold
+                            } else {
+                                Weight::Normal
+                            },
+                            ..Font::DEFAULT
+                        })
+                        .color(name_color),
                 ]
                 .spacing(2)
                 .align_y(iced::Alignment::Center),
@@ -261,42 +310,85 @@ pub fn process_table_view<'a>(
                 container(
                     text(format!("{:.1}", proc_info.cpu_usage))
                         .size(11)
+                        .font(Font {
+                            weight: if proc_info.cpu_usage >= 25.0 {
+                                Weight::Semibold
+                            } else {
+                                Weight::Normal
+                            },
+                            ..Font::DEFAULT
+                        })
                         .color(cpu_color),
                 )
-                .width(Length::Fixed(70.0)),
+                .width(Length::Fixed(56.0)),
             );
         }
 
         if options.columns.memory {
             row_content = row_content.push(
-                container(text(memory_text).size(11).color(colors::MEM_COLOR))
-                    .width(Length::Fixed(90.0)),
+                container(text(memory_text).size(10.5).color(lerp_color(
+                    palette.mem_color,
+                    Color::WHITE,
+                    0.14,
+                )))
+                .width(Length::Fixed(92.0)),
             );
         }
 
         if options.columns.status {
             row_content = row_content.push(
-                container(text(status_text).size(11).color(colors::TEXT_SECONDARY))
-                    .width(Length::Fixed(80.0)),
+                container(text(status_text).size(10.5).color(palette.text_secondary))
+                    .width(Length::Fixed(72.0)),
             );
         }
 
-        let proc_row = container(row_content)
+        let is_even = idx.is_multiple_of(2);
+        let proc_row = button(row_content)
+            .on_press(Message::SelectProcess(idx))
+            .padding(0)
             .height(Length::Fixed(PROCESS_ROW_HEIGHT))
-            .style(move |_theme: &iced::Theme| container::Style {
-                background: Some(bg.into()),
-                border: if is_selected {
-                    iced::Border {
-                        color: colors::ACCENT_BLUE,
+            .width(Length::Fill)
+            .style(move |_theme: &Theme, status| {
+                let hovered = matches!(status, button::Status::Hovered);
+                // Pure flat translucent row highlights (zero gradients)
+                let background = if is_selected {
+                    Some(Background::Color(with_alpha(palette.accent_cyan, 0.20)))
+                } else if hovered {
+                    Some(Background::Color(with_alpha(palette.glass_specular, 0.08)))
+                } else if is_filter_match {
+                    Some(Background::Color(with_alpha(palette.accent_yellow, 0.12)))
+                } else if is_even {
+                    None
+                } else {
+                    Some(Background::Color(with_alpha(palette.glass_specular, 0.032)))
+                };
+
+                let border = if is_selected {
+                    Border {
+                        color: with_alpha(palette.accent_cyan, 0.65),
                         width: 1.0,
-                        radius: 2.0.into(),
+                        radius: 8.0.into(),
+                    }
+                } else if hovered {
+                    Border {
+                        color: with_alpha(palette.glass_specular, 0.14),
+                        width: 1.0,
+                        radius: 8.0.into(),
                     }
                 } else {
-                    iced::Border::default()
-                },
-                ..Default::default()
-            })
-            .width(Length::Fill);
+                    Border {
+                        radius: 8.0.into(),
+                        ..Default::default()
+                    }
+                };
+
+                button::Style {
+                    background,
+                    text_color: palette.text_primary,
+                    border,
+                    ..Default::default()
+                }
+            });
 
         proc_rows.push(proc_row.into());
     }
@@ -311,9 +403,10 @@ pub fn process_table_view<'a>(
             offset_y: viewport.absolute_offset().y,
             viewport_height: viewport.bounds().height,
         })
+        .style(move |_theme, status| glass_scrollable_style(palette, status))
         .height(Length::Fill);
 
-    let mut content = Column::new().spacing(6).push(title_row).push(filter_input);
+    let mut content = Column::new().spacing(6).push(filter_bar);
 
     if let Some(saved_filter_row) = saved_filter_row {
         content = content.push(saved_filter_row);
@@ -327,17 +420,15 @@ pub fn process_table_view<'a>(
                     options.pending_signal_label
                 ))
                 .size(11)
-                .color(colors::ACCENT_RED),
+                .font(Font {
+                    weight: Weight::Semibold,
+                    ..Font::DEFAULT
+                })
+                .color(lerp_color(palette.accent_red, Color::WHITE, 0.2)),
             )
-            .padding(Padding::from([3, 8]))
-            .style(|_theme: &iced::Theme| container::Style {
-                background: Some(colors::SURFACE_LIGHT.into()),
-                border: iced::Border {
-                    color: colors::ACCENT_RED,
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
+            .padding(Padding::from([5, 10]))
+            .style(move |_theme: &Theme| {
+                glass_elevated_style(palette, Some(palette.accent_red), INNER_RADIUS)
             })
             .width(Length::Fill),
         );
@@ -346,31 +437,26 @@ pub fn process_table_view<'a>(
     if options.show_details {
         if let Some(selected_process) = options.selected.and_then(|idx| filtered.get(idx)).copied()
         {
-            content = content.push(process_detail_view(selected_process, &processes.filter));
+            content = content.push(process_detail_view(
+                selected_process,
+                &processes.filter,
+                palette,
+            ));
         }
     }
 
-    content = content.push(header_container).push(process_list);
-
-    container(content)
-        .padding(Padding::from([8, 12]))
-        .style(|_theme: &iced::Theme| container::Style {
-            background: Some(colors::SURFACE.into()),
-            border: iced::Border {
-                color: colors::SURFACE_BORDER,
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        })
+    content
+        .push(header_container)
+        .push(process_list)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
 }
 
 fn process_detail_view<'a>(
-    process: &'a crate::metrics::process::ProcessInfo,
+    process: &'a ProcessInfo,
     filter: &str,
+    palette: GlassPalette,
 ) -> Element<'a, Message> {
     let parent = process
         .parent_pid
@@ -393,43 +479,41 @@ fn process_detail_view<'a>(
             row![
                 text(format!("PID {}", process.pid))
                     .size(11)
-                    .color(colors::ACCENT_CYAN),
+                    .font(Font {
+                        weight: Weight::Semibold,
+                        ..Font::DEFAULT
+                    })
+                    .color(palette.accent_cyan),
                 text(format!("PPID {parent}"))
                     .size(11)
-                    .color(colors::TEXT_SECONDARY),
+                    .color(palette.text_secondary),
                 text(format!("Threads {threads}"))
                     .size(11)
-                    .color(colors::TEXT_SECONDARY),
+                    .color(palette.text_secondary),
                 text(format!("Started {}", process.start_time))
                     .size(11)
-                    .color(colors::TEXT_SECONDARY),
+                    .color(palette.text_secondary),
             ]
             .spacing(12),
             text(format!("Exe: {exe}"))
                 .size(10)
-                .color(colors::TEXT_SECONDARY),
+                .color(palette.text_secondary),
             text(format!("Cwd: {cwd}"))
                 .size(10)
-                .color(colors::TEXT_SECONDARY),
+                .color(palette.text_secondary),
             text(format!("Cmd: {command}")).size(10).color(
                 if field_contains_filter(command, filter) {
-                    colors::ACCENT_YELLOW
+                    palette.accent_yellow
                 } else {
-                    colors::TEXT_DIM
+                    palette.text_dim
                 }
             ),
         ]
         .spacing(3),
     )
-    .padding(Padding::from([6, 8]))
-    .style(|_theme: &iced::Theme| container::Style {
-        background: Some(colors::SURFACE_LIGHT.into()),
-        border: iced::Border {
-            color: colors::SURFACE_BORDER,
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
+    .padding(Padding::from([7, 10]))
+    .style(move |_theme: &Theme| {
+        glass_elevated_style(palette, Some(palette.accent_cyan), INNER_RADIUS)
     })
     .width(Length::Fill)
     .into()
@@ -438,40 +522,29 @@ fn process_detail_view<'a>(
 fn saved_filter_bar<'a>(
     saved_filters: &'a [String],
     current_filter: &str,
+    palette: GlassPalette,
 ) -> Option<Element<'a, Message>> {
     if saved_filters.is_empty() {
         return None;
     }
 
-    let mut filters = Row::new().spacing(4).align_y(iced::Alignment::Center);
+    let mut filters = Row::new().spacing(5).align_y(iced::Alignment::Center);
     for filter in saved_filters.iter().take(6) {
         let is_active = filter == current_filter;
         let label = truncate_filter_label(filter);
         filters = filters.push(
-            button(text(label).size(10).color(if is_active {
-                colors::BACKGROUND
-            } else {
-                colors::TEXT_SECONDARY
+            button(text(label).size(10).font(Font {
+                weight: if is_active {
+                    Weight::Semibold
+                } else {
+                    Weight::Normal
+                },
+                ..Font::DEFAULT
             }))
             .on_press(Message::ApplySavedFilter(filter.clone()))
-            .padding(Padding::from([2, 6]))
-            .style(move |_theme: &iced::Theme, _status| button::Style {
-                background: Some(if is_active {
-                    colors::ACCENT_CYAN.into()
-                } else {
-                    colors::SURFACE_LIGHT.into()
-                }),
-                text_color: if is_active {
-                    colors::BACKGROUND
-                } else {
-                    colors::TEXT_SECONDARY
-                },
-                border: iced::Border {
-                    color: colors::SURFACE_BORDER,
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
+            .padding(Padding::from([2, 8]))
+            .style(move |_theme: &Theme, status| {
+                glass_button_style(palette, is_active, palette.accent_cyan, status)
             }),
         );
     }
