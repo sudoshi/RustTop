@@ -6,9 +6,9 @@
 # Release options (all opt-in, via environment):
 #   RUSTTOP_APP_DIR=...        Output directory (defaults to the repository root)
 #   RUSTTOP_UNIVERSAL=1        Build x86_64 + arm64 (needs both Rust targets)
-#   RUSTTOP_SIGN_IDENTITY=...  Sign with this Developer ID Application identity
+#   RUSTTOP_SIGN_IDENTITY=...  Developer ID Application fingerprint (overrides local .cer)
 #   RUSTTOP_PACKAGE_DMG=1      Create dist/RustTop-<version>-macos.dmg
-#   RUSTTOP_NOTARIZE=1         Notarize and staple the app (and DMG)
+#   RUSTTOP_NOTARIZE=1         Notarize and staple the app and any requested DMG
 #   RUSTTOP_NOTARY_PROFILE=... notarytool keychain profile; when unset, the asc
 #                              CLI and its stored API key are used
 #   RUSTTOP_LOCKED=1           Pass --locked to cargo
@@ -35,9 +35,25 @@ PACKAGE_DMG="${RUSTTOP_PACKAGE_DMG:-0}"
 NOTARIZE="${RUSTTOP_NOTARIZE:-0}"
 NOTARY_PROFILE="${RUSTTOP_NOTARY_PROFILE:-}"
 
-if [[ "$NOTARIZE" == "1" && -z "$SIGN_IDENTITY" ]]; then
-    echo "error: RUSTTOP_NOTARIZE=1 requires RUSTTOP_SIGN_IDENTITY" >&2
+if [[ "$NOTARIZE" == "1" && "$PACKAGE_DMG" == "1" && "$UNIVERSAL" != "1" ]]; then
+    echo "error: release DMGs require RUSTTOP_UNIVERSAL=1" >&2
     exit 1
+fi
+
+if [[ "$NOTARIZE" == "1" && -z "$SIGN_IDENTITY" ]]; then
+    # Two certificates can share a display name during rotation. The public
+    # certificate selects the exact private key already held by Keychain.
+    CERT="$REPO/signing/developer-id-application-current.cer"
+    if [[ ! -f "$CERT" ]] || ! openssl x509 -inform DER -in "$CERT" -noout -checkend 0 >/dev/null; then
+        echo "error: set RUSTTOP_SIGN_IDENTITY or provide a valid $CERT" >&2
+        exit 1
+    fi
+    SIGN_IDENTITY="$(openssl x509 -inform DER -in "$CERT" -noout -sha1 -fingerprint | cut -d= -f2 | tr -d ':')"
+    if ! security find-identity -v -p codesigning |
+        awk -v fp="$SIGN_IDENTITY" '$2 == fp && /Developer ID Application:/ {found=1} END {exit !found}'; then
+        echo "error: the selected Developer ID Application identity is unavailable in Keychain" >&2
+        exit 1
+    fi
 fi
 
 TMP_DIR="$(mktemp -d)"
@@ -177,7 +193,7 @@ if [[ "$NOTARIZE" == "1" ]]; then
 fi
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then
-    DMG="$REPO/dist/$APP_NAME-$VERSION-macos.dmg"
+    DMG="$TMP_DIR/$APP_NAME-$VERSION-macos.dmg"
     echo "▶ Creating $DMG..."
     mkdir -p "$REPO/dist" "$TMP_DIR/dmg"
     ditto "$APP" "$TMP_DIR/dmg/$APP_NAME.app"
@@ -189,7 +205,10 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
     fi
     if [[ "$NOTARIZE" == "1" ]]; then
         notarize_and_staple "$DMG"
+        "$SCRIPT_DIR/verify-macos-release.sh" "$DMG" "$VERSION"
     fi
+    mv "$DMG" "$REPO/dist/"
+    DMG="$REPO/dist/$APP_NAME-$VERSION-macos.dmg"
     (cd "$REPO/dist" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
     echo "✓  Packaged: $DMG"
 fi

@@ -1,0 +1,26 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="RustTop" Manufacturer="RustTop Contributors"
+           Version="$(AppVersion)" Language="1033" Scope="perMachine"
+           UpgradeCode="A7B3444F-A344-47E8-BEE7-EF5435F9E77D">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of RustTop is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="RustTop.ico" SourceFile="$(IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="RustTop.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/sudoshi/RustTop" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="RustTop">
+        <Component Id="RustTopApp" Guid="*" Bitness="always64">
+          <File Id="RustTopExe" Name="rust_top.exe" Source="$(ExePath)" KeyPath="yes" />
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="RustTop"
+                    Target="[#RustTopExe]" WorkingDirectory="INSTALLFOLDER"
+                    Description="RustTop System Monitor" Icon="RustTop.ico" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Main" Title="RustTop" Level="1">
+      <ComponentRef Id="RustTopApp" />
+    </Feature>
+  </Package>
+</Wix>

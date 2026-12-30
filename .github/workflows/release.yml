@@ -5,6 +5,10 @@ on:
     paths:
       - 'assets/icons/**'
       - 'build.rs'
+      - 'assets/windows/**'
+      - 'scripts/package-windows-msi.ps1'
+      - 'scripts/build-macos-app.sh'
+      - 'scripts/verify-macos-release.sh'
       - 'scripts/check-icons.py'
       - '.github/workflows/release.yml'
   push:
@@ -56,34 +60,31 @@ jobs:
       - name: Build .deb package
         run: cargo deb --target ${{ matrix.target }} --no-build
 
-      - name: Prepare artifacts
+      - name: Stage Debian installer
         run: |
           mkdir -p dist
-          cp target/${{ matrix.target }}/release/rust_top dist/rust_top-linux-amd64
           cp target/${{ matrix.target }}/debian/*.deb dist/
 
       - name: Verify the binary runs on the glibc version the package declares
         run: |
-          required="$(objdump -T dist/rust_top-linux-amd64 | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1 | sed 's/GLIBC_//')"
+          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/deb"
+          binary="$RUNNER_TEMP/deb/usr/bin/rust_top"
+          required="$(objdump -T "$binary" | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1 | sed 's/GLIBC_//')"
           declared="$(dpkg-deb -f dist/*.deb Depends | sed -nE 's/.*libc6 \(>= ([0-9.]+)\).*/\1/p')"
           echo "glibc required: $required, declared: $declared"
           test -n "$required" && test -n "$declared"
           dpkg --compare-versions "$required" le "$declared"
-          ./dist/rust_top-linux-amd64 --version
+          "$binary" --version
 
-      - name: Verify installed icons and package a portable desktop launcher
-        run: |
-          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/deb"
-          python3 scripts/check-icons.py linux "$RUNNER_TEMP/deb"
-          cd "$RUNNER_TEMP/deb/usr"
-          sed -i 's|^Exec=/usr/bin/rust_top|Exec=rust_top|' share/applications/rust_top.desktop
-          tar -czf "$GITHUB_WORKSPACE/dist/RustTop-linux-amd64.tar.gz" bin/rust_top share/applications share/icons
+      - name: Verify icons in the Debian installer
+        run: python3 scripts/check-icons.py linux "$RUNNER_TEMP/deb"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.target }}
-          path: dist/
+          path: dist/*.deb
+          if-no-files-found: error
 
   build-windows:
     runs-on: windows-latest
@@ -110,18 +111,21 @@ jobs:
       - name: Verify all embedded executable icon sizes
         run: python scripts/check-icons.py windows target/x86_64-pc-windows-msvc/release/rust_top.exe
 
-      - name: Prepare artifacts
+      - name: Build MSI and test installation and removal
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist
-          Copy-Item target\x86_64-pc-windows-msvc\release\rust_top.exe dist\rust_top-windows-x86_64.exe
+        env:
+          RUSTTOP_TEST_RUNNER: ${{ runner.environment }}
+        run: ./scripts/package-windows-msi.ps1 -Executable target/x86_64-pc-windows-msvc/release/rust_top.exe -TestInstall
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64
-          path: dist/
+          path: dist/*.msi
+          if-no-files-found: error
 
+  # Validate both architectures on GitHub. Only the local Developer ID build
+  # produces the notarized DMG, which is attached separately.
   build-macos:
     runs-on: macos-latest   # Apple Silicon; we cross-compile Intel too for a universal binary
     steps:
@@ -150,18 +154,6 @@ jobs:
       - name: Verify standard and Retina app icon sizes
         run: python3 scripts/check-icons.py macos RustTop.app
 
-      - name: Zip .app bundle
-        run: |
-          mkdir -p dist
-          cd "$GITHUB_WORKSPACE"
-          zip -r dist/RustTop-macos-universal.zip RustTop.app
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-universal
-          path: dist/
-
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -171,16 +163,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download all artifacts
+      - name: Download Debian installer
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          name: linux-x86_64-unknown-linux-gnu
+          path: artifacts/linux
 
-      - name: Create GitHub Release
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+          path: artifacts/windows
+
+      - name: Publish Linux and Windows packages
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            artifacts/**/*
+            artifacts/linux/rust-top_*_amd64.deb
+            artifacts/windows/RustTop-*-windows-x64.msi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
