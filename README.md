@@ -9,7 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> &bull;
+  <a href="https://github.com/sudoshi/RustTop/releases">Downloads</a> &bull;
+  <a href="#live-dashboard">Live dashboard</a> &bull;
+  <a href="#features">Classic</a> &bull;
   <a href="#installation">Installation</a> &bull;
   <a href="#building-from-source">Build</a> &bull;
   <a href="#configuration">Configuration</a> &bull;
@@ -18,7 +20,7 @@
   <a href="ROADMAP.md">Roadmap</a>
 </p>
 
----
+![RustTop 0.4.0 live dashboard showing CPU threads, load gauges, network traffic, processes, temperatures and storage](assets/screenshot.png)
 
 ## Overview
 
@@ -55,7 +57,7 @@ The recorder keeps samples in memory for the current session. It starts with a 1
 
 Version `v0.4.0` introduces the resizable live dashboard with half-second polling, process history, a flight recorder and Mini mode. The Classic interface remains available on every platform.
 
-Release builds are produced by GitHub Actions from tags matching `v*`:
+Choose a package for your platform on the [GitHub Releases page](https://github.com/sudoshi/RustTop/releases).
 
 - Linux x86_64 release binary and a desktop archive with the launcher and icons.
 - Linux `.deb` package.
@@ -64,9 +66,14 @@ Release builds are produced by GitHub Actions from tags matching `v*`:
 
 ## Features
 
-The following features and screenshot describe the Classic interface.
+The Classic interface supports configurable panels and process controls.
 
-![RustTop Classic](assets/screenshot.png)
+<details>
+<summary>View the Classic interface</summary>
+
+![RustTop Classic](assets/screenshot-classic.png)
+
+</details>
 
 - **System Load Gauges** - CPU, GPU, and system memory are shown side by side at the top of the app as radial gauges with live percentages and warning bands.
 - **CPU** - Utilization history plus a btop-style per-core panel with usage bars, activity dots, and average/peak readings.
@@ -106,20 +113,14 @@ The `.deb` installs the desktop entry and icons. For a per-user install, extract
 
 ### macOS
 
-Download the macOS universal release zip, or build and install locally:
+Download the [universal macOS ZIP](https://github.com/sudoshi/RustTop/releases), unzip it and drag `RustTop.app` into Applications. The same app runs on Intel and Apple Silicon.
+
+To build and install from source, run the following commands.
 
 ```bash
 git clone https://github.com/sudoshi/RustTop.git
 cd RustTop
 ./scripts/build-macos-app.sh --install
-```
-
-This builds the release binary, generates a proper `.icns` icon, assembles `RustTop.app`, and optionally installs it to `/Applications`.
-
-First launch on macOS may require right-clicking the app and choosing **Open**, or clearing quarantine metadata:
-
-```bash
-xattr -cr /Applications/RustTop.app
 ```
 
 ### Windows
