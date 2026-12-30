@@ -1,0 +1,380 @@
+//! One owner for all OS handles. A bounded stream prevents a slow UI from building a backlog.
+use crate::metrics::{
+    disk::DiskMetrics, gpu::GpuMetrics, memory::MemoryMetrics, network::NetworkMetrics,
+    sensors::SensorMetrics,
+};
+use iced::futures::channel::mpsc;
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+pub type Key = (u32, u64);
+#[derive(Debug, Clone)]
+pub struct Process {
+    pub key: Key,
+    pub name: Arc<str>,
+    pub cpu: f32,
+    pub memory: u64,
+    pub status: sysinfo::ProcessStatus,
+    pub io: Option<[u64; 2]>,
+    pub net: Option<[u64; 2]>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Gpu {
+    pub name: String,
+    pub busy: Option<f32>,
+    pub temp: Option<f32>,
+    pub watts: Option<f32>,
+    pub fan: Option<u64>,
+    pub clock: Option<u64>,
+    pub vram: Option<(u64, u64)>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Sample {
+    pub ms: u64,
+    pub time: String,
+    pub cpu: f32,
+    pub threads: Vec<f32>,
+    pub physical: Option<usize>,
+    pub mhz: u64,
+    pub gpu: Gpu,
+    pub cpu_temp: Option<f32>,
+    pub disk_temp: Option<f32>,
+    pub ram: f32,
+    pub total: u64,
+    pub used: u64,
+    pub available: u64,
+    pub compressed: Option<u64>,
+    pub wired: Option<u64>,
+    pub swap: [u64; 2],
+    pub pressure: Option<&'static str>,
+    pub network: [u64; 2],
+    pub totals: [u64; 2],
+    pub interfaces: Vec<(String, u64, u64)>,
+    pub disks: Vec<crate::metrics::disk::DiskInfo>,
+    pub io: [u64; 2],
+    pub tasks: Vec<Process>,
+    pub archived: bool,
+}
+impl Sample {
+    pub fn metric(&self, i: usize) -> Option<f32> {
+        match i {
+            0 => Some(self.cpu),
+            1 => Some(self.ram),
+            2 => self.gpu.busy,
+            _ => Some(self.network[i - 3] as f32),
+        }
+    }
+    pub fn find(&self, key: Key) -> Option<&Process> {
+        self.tasks
+            .binary_search_by_key(&key, |p| p.key)
+            .ok()
+            .map(|n| &self.tasks[n])
+    }
+    pub fn share(&self, id: Key, i: usize) -> Option<f32> {
+        let p = self.find(id)?;
+        match i {
+            0 => Some(p.cpu / self.threads.len().max(1) as f32),
+            1 => Some(p.memory as f32 * 100. / self.total.max(1) as f32),
+            2 => None,
+            _ => p.net.map(|n| n[i - 3] as f32),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Traffic {
+    #[cfg(target_os = "macos")]
+    last: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    totals: HashMap<Key, [u64; 2]>,
+    rates: HashMap<Key, [u64; 2]>,
+}
+impl Traffic {
+    #[cfg(target_os = "macos")]
+    fn update(&mut self, sys: &System) {
+        // Request process-level byte counters only. No peers, URLs or command lines.
+        let now = Instant::now();
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(1900))
+        {
+            return;
+        }
+        let elapsed = self.last.replace(now).map(|t| now.duration_since(t));
+        let old = std::mem::take(&mut self.totals);
+        self.rates.clear();
+        let Ok(out) = std::process::Command::new("/usr/bin/nettop")
+            .args(["-P", "-L", "1", "-n", "-J", "bytes_in,bytes_out"])
+            .output()
+        else {
+            return;
+        };
+        if !out.status.success() {
+            return;
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Some((pid, counts)) = parse_traffic(line) else {
+                continue;
+            };
+            let Some(proc) = sys.process(sysinfo::Pid::from_u32(pid)) else {
+                continue;
+            };
+            let key = (pid, proc.start_time());
+            self.totals.insert(key, counts);
+            if let (Some(before), Some(dt)) = (old.get(&key), elapsed) {
+                self.rates.insert(
+                    key,
+                    std::array::from_fn(|i| {
+                        crate::metrics::network::calculate_counter_rate(before[i], counts[i], dt)
+                    }),
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn update(&mut self, _: &System) {}
+}
+#[cfg(any(target_os = "macos", test))]
+fn parse_traffic(line: &str) -> Option<(u32, [u64; 2])> {
+    let mut fields = line.trim_end_matches(',').rsplitn(3, ',');
+    let tx = fields.next()?.parse().ok()?;
+    let rx = fields.next()?.parse().ok()?;
+    let pid = fields.next()?.rsplit_once('.')?.1.parse().ok()?;
+    Some((pid, [rx, tx]))
+}
+
+pub struct Collector {
+    sys: System,
+    physical: Option<usize>,
+    memory: MemoryMetrics,
+    net: NetworkMetrics,
+    disk: DiskMetrics,
+    gpu: GpuMetrics,
+    sensors: SensorMetrics,
+    traffic: Traffic,
+    names: HashMap<Key, Arc<str>>,
+    last: Instant,
+    slow: Option<Instant>,
+}
+impl Collector {
+    pub fn new(gpu: bool) -> Self {
+        let mut c = Self {
+            sys: System::new(),
+            physical: System::physical_core_count(),
+            memory: MemoryMetrics::new(),
+            net: NetworkMetrics::new(),
+            disk: DiskMetrics::new(),
+            sensors: SensorMetrics::new(),
+            gpu: if gpu {
+                GpuMetrics::new()
+            } else {
+                GpuMetrics::disabled()
+            },
+            traffic: Traffic::default(),
+            names: HashMap::new(),
+            last: Instant::now(),
+            slow: None,
+        };
+        c.sys.refresh_cpu_all();
+        c.processes();
+        c.net.update();
+        c.last = Instant::now();
+        c
+    }
+    fn processes(&mut self) {
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .with_disk_usage()
+                .without_tasks(),
+        );
+    }
+    pub fn collect(&mut self, origin: Instant) -> Sample {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last);
+        self.last = now;
+        self.sys.refresh_cpu_usage();
+        self.sys.refresh_memory();
+        self.processes();
+        self.net.update();
+        self.memory.update(&self.sys);
+        let activity = self.gpu.update_for_dashboard();
+        if self
+            .slow
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
+        {
+            self.slow = Some(now);
+            self.sys.refresh_cpu_frequency();
+            self.disk.update_full();
+            self.sensors.update();
+        } else {
+            self.disk.update_io();
+        }
+        self.traffic.update(&self.sys);
+        let mut names = HashMap::with_capacity(self.sys.processes().len());
+        let mut tasks = Vec::with_capacity(self.sys.processes().len());
+        for (id, p) in self.sys.processes() {
+            let key = (id.as_u32(), p.start_time());
+            let text = p.name().to_string_lossy();
+            let name = self
+                .names
+                .get(&key)
+                .filter(|n| n.as_ref() == text)
+                .cloned()
+                .unwrap_or_else(|| Arc::from(text.as_ref()));
+            let io = self.names.contains_key(&key).then(|| {
+                let d = p.disk_usage();
+                [d.read_bytes, d.written_bytes]
+                    .map(|v| crate::metrics::network::calculate_rate(v, dt))
+            });
+            names.insert(key, name.clone());
+            tasks.push(Process {
+                key,
+                name,
+                cpu: p.cpu_usage().max(0.),
+                memory: p.memory(),
+                status: p.status(),
+                io,
+                net: self.traffic.rates.get(&key).copied(),
+            });
+        }
+        self.names = names;
+        tasks.sort_unstable_by_key(|p| p.key);
+        let m = &self.memory;
+        let mut disks = self.disk.disks.clone();
+        disks.retain(|d| d.total_space > 0);
+        disks.sort_by_key(|d| (d.mount_point != "/", std::cmp::Reverse(d.total_space)));
+        let io = [
+            disks.iter().map(|d| d.read_rate).sum(),
+            disks.iter().map(|d| d.write_rate).sum(),
+        ];
+        let gpu = self
+            .gpu
+            .devices
+            .first()
+            .map(|g| Gpu {
+                name: g.name.clone(),
+                busy: activity
+                    .filter(|n| n.is_finite())
+                    .map(|n| n.clamp(0., 100.)),
+                temp: g.temperature_edge.or(g.temperature_junction),
+                watts: g.power_watts,
+                fan: g.fan_rpm,
+                clock: g.gpu_clock_mhz,
+                vram: (g.vram_total > 0).then_some((g.vram_used, g.vram_total)),
+            })
+            .unwrap_or_default();
+        let temp = |keys: &[&str]| {
+            self.sensors
+                .components
+                .iter()
+                .filter(|s| keys.iter().any(|k| s.label.to_lowercase().contains(k)))
+                .filter_map(|s| s.temperature)
+                .filter(|t| (0.0..=130.).contains(t))
+                .max_by(f32::total_cmp)
+        };
+        let mut interfaces: Vec<_> = self
+            .net
+            .interfaces
+            .iter()
+            .map(|n| (n.name.clone(), n.rx_rate, n.tx_rate))
+            .collect();
+        interfaces.sort_by_key(|v| std::cmp::Reverse(v.1 + v.2));
+        interfaces.truncate(6);
+        Sample {
+            ms: now.duration_since(origin).as_millis() as u64,
+            time: chrono::Local::now().format("%H:%M:%S").to_string(),
+            cpu: self.sys.global_cpu_usage().clamp(0., 100.),
+            threads: self
+                .sys
+                .cpus()
+                .iter()
+                .map(|p| p.cpu_usage().clamp(0., 100.))
+                .collect(),
+            physical: self.physical,
+            mhz: self.sys.cpus().first().map_or(0, |p| p.frequency()),
+            gpu,
+            cpu_temp: temp(&["cpu", "processor", "package id"]),
+            disk_temp: temp(&["ssd", "nvme", "drive"]),
+            ram: m.mem_usage_percent,
+            total: m.total_mem,
+            used: m.used_mem,
+            available: m.available_mem,
+            compressed: m.compressed_memory,
+            wired: m.wired_memory,
+            swap: [m.used_swap, m.total_swap],
+            pressure: m.pressure_level,
+            network: [self.net.total_rx_rate, self.net.total_tx_rate],
+            totals: [
+                self.net.interfaces.iter().map(|n| n.received_bytes).sum(),
+                self.net
+                    .interfaces
+                    .iter()
+                    .map(|n| n.transmitted_bytes)
+                    .sum(),
+            ],
+            interfaces,
+            disks,
+            io,
+            tasks,
+            archived: false,
+        }
+    }
+}
+pub fn stream(period: Duration, gpu: bool) -> mpsc::Receiver<Arc<Sample>> {
+    let (mut tx, rx) = mpsc::channel(1);
+    std::thread::spawn(move || {
+        let mut c = Collector::new(gpu);
+        let origin = Instant::now();
+        let mut deadline = origin + period.min(Duration::from_millis(500));
+        while !tx.is_closed() {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            let sample = Arc::new(c.collect(origin));
+            if let Err(e) = tx.try_send(sample) {
+                if e.is_disconnected() {
+                    break;
+                }
+            }
+            deadline += period;
+            if deadline < Instant::now() {
+                deadline = Instant::now() + period;
+            }
+        }
+    });
+    rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn process_network_counters() {
+        assert_eq!(
+            parse_traffic("com.example.app.17,200,300,"),
+            Some((17, [200, 300]))
+        );
+        assert_eq!(parse_traffic("name,bytes_in,bytes_out,"), None);
+    }
+    #[test]
+    #[ignore = "samples the local host"]
+    fn live_smoke() {
+        let mut c = Collector::new(true);
+        let start = Instant::now();
+        for i in 1..=8 {
+            std::thread::sleep(
+                (start + Duration::from_millis(i * 500)).saturating_duration_since(Instant::now()),
+            );
+            let s = c.collect(start);
+            eprintln!("{}ms  threads {} cpu {:.1}% memory {}/{} GPU {:?} sensors {:?}/{:?} disks {} traffic {:?} processes {} per-pid rates {} took {}ms",s.ms,s.threads.len(),s.cpu,s.used,s.total,s.gpu.busy,s.cpu_temp,s.gpu.temp,s.disks.len(),s.network,s.tasks.len(),s.tasks.iter().filter(|p|p.net.is_some()).count(),start.elapsed().as_millis()-s.ms as u128);
+            assert!(s.total > 0 && !s.threads.is_empty() && !s.tasks.is_empty());
+            assert!(s.tasks.iter().any(|p| p.key.0 == std::process::id()));
+        }
+    }
+}

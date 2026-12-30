@@ -18,6 +18,22 @@ pub const MAX_WINDOW_OPACITY: f32 = 1.0;
 #[derive(Debug, Clone, Parser)]
 #[command(author, version, about)]
 pub struct Cli {
+    /// Use the original configurable dashboard.
+    #[arg(long, conflicts_with = "dashboard")]
+    pub classic: bool,
+
+    /// Use the live three-column dashboard (default on macOS).
+    #[arg(long)]
+    pub dashboard: bool,
+
+    /// Open the live dashboard in Mini mode.
+    #[arg(long, conflicts_with = "classic")]
+    pub mini: bool,
+
+    /// Disable animated gauge transitions.
+    #[arg(long)]
+    pub reduce_motion: bool,
+
     /// Path to a RustTop TOML config file.
     #[arg(long)]
     pub config: Option<PathBuf>,
@@ -26,7 +42,7 @@ pub struct Cli {
     #[arg(long, value_name = "MS")]
     pub interval: Option<u64>,
 
-    /// Disable GPU collection and hide the GPU panel.
+    /// Disable GPU collection. Classic also hides the GPU panel.
     #[arg(long)]
     pub no_gpu: bool,
 
@@ -719,6 +735,10 @@ mod tests {
     fn cli_overrides_refresh_interval_and_gpu_panel() {
         let config = RustTopConfig::default();
         let cli = Cli {
+            classic: false,
+            dashboard: false,
+            mini: false,
+            reduce_motion: false,
             config: None,
             interval: Some(1_000),
             no_gpu: true,
@@ -744,6 +764,10 @@ mod tests {
     fn refresh_interval_is_clamped() {
         let config = RustTopConfig::default();
         let cli = Cli {
+            classic: false,
+            dashboard: false,
+            mini: false,
+            reduce_motion: false,
             config: None,
             interval: Some(1),
             no_gpu: false,
@@ -902,6 +926,10 @@ mod tests {
             ..RustTopConfig::default()
         };
         let cli = Cli {
+            classic: false,
+            dashboard: false,
+            mini: false,
+            reduce_motion: false,
             config: None,
             interval: None,
             no_gpu: false,
@@ -940,6 +968,10 @@ mod tests {
             ..RustTopConfig::default()
         };
         let cli = Cli {
+            classic: false,
+            dashboard: false,
+            mini: false,
+            reduce_motion: false,
             config: None,
             interval: None,
             no_gpu: true,
