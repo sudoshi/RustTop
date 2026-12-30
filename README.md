@@ -59,10 +59,11 @@ Version `v0.4.0` introduces the resizable live dashboard with half-second pollin
 
 Choose a package for your platform on the [GitHub Releases page](https://github.com/sudoshi/RustTop/releases).
 
-- Linux x86_64 release binary and a desktop archive with the launcher and icons.
-- Linux `.deb` package.
-- Windows x86_64 executable.
-- macOS universal `.app` zip for Intel and Apple Silicon.
+| Platform | Installer |
+|---|---|
+| Debian or Ubuntu x86_64 with glibc 2.39 or later | `.deb` |
+| macOS on Intel or Apple Silicon | Signed and notarized `.dmg` |
+| Windows x64 | `.msi` |
 
 ## Features
 
@@ -95,39 +96,24 @@ The Classic interface supports configurable panels and process controls.
 
 ## Installation
 
-### Linux - GitHub Releases
+Download the installer for your system from [GitHub Releases](https://github.com/sudoshi/RustTop/releases). Check the SHA-256 hash against the release notes before installing.
 
-Download the latest Linux binary or `.deb` package from the [Releases page](https://github.com/sudoshi/RustTop/releases).
+### Debian and Ubuntu
+
+From the directory containing the downloaded package, run the following commands. You can also launch RustTop from your desktop application menu.
 
 ```bash
-# Portable binary
-chmod +x rust_top-linux-amd64
-./rust_top-linux-amd64
-
-# Debian/Ubuntu package
-sudo apt install ./rust-top_*.deb
+sudo apt install ./rust-top_0.4.0-1_amd64.deb
 rust_top
 ```
 
-The `.deb` installs the desktop entry and icons. For a per-user install, extract `RustTop-linux-amd64.tar.gz` into `~/.local` and put `~/.local/bin` on your desktop session’s PATH. The standalone Linux executable includes the window icon. Desktop launchers use the icon theme files supplied with the archive and Debian package.
-
 ### macOS
 
-Download the [universal macOS ZIP](https://github.com/sudoshi/RustTop/releases), unzip it and drag `RustTop.app` into Applications. The same app runs on Intel and Apple Silicon.
-
-To build and install from source, run the following commands.
-
-```bash
-git clone https://github.com/sudoshi/RustTop.git
-cd RustTop
-./scripts/build-macos-app.sh --install
-```
+Open the DMG, drag `RustTop.app` into Applications and eject the disk image. The same installer works on Intel and Apple Silicon.
 
 ### Windows
 
-Download `rust_top-windows-x86_64.exe` from the [Releases page](https://github.com/sudoshi/RustTop/releases) and run it directly.
-
-Windows support is improving. The release binary builds from CI, while deeper Windows-specific process, sensor, GPU, and installer work remains on the roadmap.
+Open the x64 MSI and approve installation to Program Files. Launch RustTop from the Start menu. You can remove it in **Settings → Apps → Installed apps**. The 0.4.0 Windows installer is unsigned.
 
 ### From Source
 
@@ -384,7 +370,7 @@ The intended boundary is simple: `metrics/` collects and normalizes data, `ui/wi
 | Sensors | Platform dependent | Platform dependent | Platform dependent |
 | AMD GPU | sysfs | IOKit baseline | Planned |
 | NVIDIA GPU | NVML | NVML if available | NVML if available |
-| Release artifact | Binary + `.deb` | Universal app zip | `.exe` |
+| Installer | `.deb` | Universal `.dmg` | `.msi` |
 
 See `docs/platform-support.md`, `docs/platform-capability-matrix.md`, and `docs/gpu-support-matrix.md` for deeper detail.
 
@@ -406,20 +392,29 @@ cargo build --release --locked
 cargo deb --no-build
 ```
 
+### Build the Windows installer
+
+On Windows, install the .NET SDK and build the x64 MSI using PowerShell. The packaging script installs a pinned WiX tool under `target/wix`. CI tests installation, the installed file hash, the Start menu target, the application version and removal on a clean runner.
+
+```powershell
+cargo build --release --locked --target x86_64-pc-windows-msvc
+./scripts/package-windows-msi.ps1 -Executable target/x86_64-pc-windows-msvc/release/rust_top.exe
+```
+
 ### Prepare the macOS download
 
-GitHub Actions checks the universal Mac build and its icons. **Only Linux and Windows downloads are published automatically.** Build the Mac ZIP on a signing Mac from the same commit as the tag.
+GitHub Actions checks the universal Mac build and its icons. **Only the DEB and MSI are published automatically.** Build the DMG on a signing Mac from the same commit as the tag.
 
 Install a valid Developer ID Application identity in Keychain. Export its public certificate as DER to `signing/developer-id-application-current.cer` in this checkout, or set `RUSTTOP_SIGN_IDENTITY` to the identity's fingerprint. The explicit setting takes priority. When rotating certificates, replace the local public certificate and keep private keys in Keychain. Git ignores `signing/`.
 
-Use a configured `asc` account or set `RUSTTOP_NOTARY_PROFILE` to a `notarytool` Keychain profile. These commands submit the universal app to Apple, staple the ticket, and verify the extracted ZIP before writing it to `dist/`.
+Use a configured `asc` account or set `RUSTTOP_NOTARY_PROFILE` to a `notarytool` Keychain profile. The script signs and notarizes the app and the disk image separately. It verifies both stapled tickets, checks Gatekeeper and validates the mounted app before placing the DMG in `dist/`.
 
 ```bash
 version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
 RUSTTOP_APP_DIR="$PWD/dist" RUSTTOP_LOCKED=1 RUSTTOP_UNIVERSAL=1 \
-  RUSTTOP_NOTARIZE=1 ./scripts/build-macos-app.sh </dev/null
-zip="dist/RustTop-$version-macos-universal.zip"
-./scripts/verify-macos-release.sh "$zip" "$version"
+  RUSTTOP_NOTARIZE=1 RUSTTOP_PACKAGE_DMG=1 ./scripts/build-macos-app.sh </dev/null
+dmg="dist/RustTop-$version-macos.dmg"
+./scripts/verify-macos-release.sh "$dmg" "$version"
 ```
 
 ### Publish
@@ -431,10 +426,11 @@ git tag -a "v$version" -m "Release v$version"
 git push origin "v$version"
 ```
 
-Once GitHub has created the release, attach the verified, stapled ZIP and its checksum from the signing Mac.
+Once GitHub has created the release, attach the verified DMG from the signing Mac. Put SHA-256 checksums in the release notes. The only uploaded files should be one DEB, one MSI and one DMG.
 
 ```bash
-gh release upload "v$version" "$zip" "$zip.sha256"
+gh release upload "v$version" "$dmg"
+gh release view "v$version" --json assets --jq '.assets[] | [.name, .digest] | @tsv'
 ```
 
 ## Troubleshooting
@@ -470,7 +466,7 @@ killall Finder && killall Dock
 Contributions are welcome. Useful areas include:
 
 - Deeper Intel GPU telemetry.
-- Windows-native GPU, process, sensor, and installer support.
+- Windows-native GPU, process and sensor support.
 - Apple Silicon GPU metrics.
 - Flatpak completion.
 - Additional package formats such as RPM, AppImage, Homebrew, winget, and Chocolatey.

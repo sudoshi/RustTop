@@ -23,31 +23,6 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  repackage-040:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 5
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check the Windows release inputs against v0.4.0
-        shell: bash
-        run: |
-          git fetch --depth=1 origin refs/tags/v0.4.0:refs/tags/v0.4.0
-          test "$(git rev-parse v0.4.0^{commit})" = 9eb989fdedcfadc868cf3088841c8d545279610f
-          git diff --exit-code v0.4.0 HEAD -- Cargo.toml Cargo.lock src assets/icons build.rs
-          curl -fsSL https://github.com/sudoshi/RustTop/releases/download/v0.4.0/rust_top-windows-x86_64.exe -o rust_top.exe
-          echo '941f3e05b72d9f69b480b577accac4c72e32788f842e3a42695f463ea533b191  rust_top.exe' | sha256sum -c -
-          python scripts/check-icons.py windows rust_top.exe
-      - name: Test packaging, installation, app version, shortcut and uninstallation
-        env:
-          RUSTTOP_TEST_RUNNER: ${{ runner.environment }}
-        shell: pwsh
-        run: ./scripts/package-windows-msi.ps1 -Executable rust_top.exe -TestInstall
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-msi-040
-          path: dist/RustTop-0.4.0-windows-x64.msi
-          if-no-files-found: error
-
   build-linux:
     runs-on: ubuntu-24.04   # Sets the glibc baseline; keep in step with depends in Cargo.toml
     strategy:
@@ -92,17 +67,17 @@ jobs:
 
       - name: Verify the binary runs on the glibc version the package declares
         run: |
-          required="$(objdump -T dist/rust_top-linux-amd64 | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1 | sed 's/GLIBC_//')"
+          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/deb"
+          binary="$RUNNER_TEMP/deb/usr/bin/rust_top"
+          required="$(objdump -T "$binary" | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1 | sed 's/GLIBC_//')"
           declared="$(dpkg-deb -f dist/*.deb Depends | sed -nE 's/.*libc6 \(>= ([0-9.]+)\).*/\1/p')"
           echo "glibc required: $required, declared: $declared"
           test -n "$required" && test -n "$declared"
           dpkg --compare-versions "$required" le "$declared"
-          ./dist/rust_top-linux-amd64 --version
+          "$binary" --version
 
       - name: Verify icons in the Debian installer
-        run: |
-          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/deb"
-          python3 scripts/check-icons.py linux "$RUNNER_TEMP/deb"
+        run: python3 scripts/check-icons.py linux "$RUNNER_TEMP/deb"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

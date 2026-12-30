@@ -8,8 +8,7 @@
 #   RUSTTOP_UNIVERSAL=1        Build x86_64 + arm64 (needs both Rust targets)
 #   RUSTTOP_SIGN_IDENTITY=...  Developer ID Application fingerprint (overrides local .cer)
 #   RUSTTOP_PACKAGE_DMG=1      Create dist/RustTop-<version>-macos.dmg
-#   RUSTTOP_NOTARIZE=1         Notarize and staple the app (and DMG). Universal builds
-#                              also produce a verified ZIP and SHA-256 checksum.
+#   RUSTTOP_NOTARIZE=1         Notarize and staple the app and any requested DMG
 #   RUSTTOP_NOTARY_PROFILE=... notarytool keychain profile; when unset, the asc
 #                              CLI and its stored API key are used
 #   RUSTTOP_LOCKED=1           Pass --locked to cargo
@@ -35,6 +34,11 @@ SIGN_IDENTITY="${RUSTTOP_SIGN_IDENTITY:-}"
 PACKAGE_DMG="${RUSTTOP_PACKAGE_DMG:-0}"
 NOTARIZE="${RUSTTOP_NOTARIZE:-0}"
 NOTARY_PROFILE="${RUSTTOP_NOTARY_PROFILE:-}"
+
+if [[ "$NOTARIZE" == "1" && "$PACKAGE_DMG" == "1" && "$UNIVERSAL" != "1" ]]; then
+    echo "error: release DMGs require RUSTTOP_UNIVERSAL=1" >&2
+    exit 1
+fi
 
 if [[ "$NOTARIZE" == "1" && -z "$SIGN_IDENTITY" ]]; then
     # Two certificates can share a display name during rotation. The public
@@ -186,21 +190,10 @@ fi
 if [[ "$NOTARIZE" == "1" ]]; then
     ditto -c -k --keepParent "$APP" "$TMP_DIR/$APP_NAME-$VERSION.zip"
     notarize_and_staple "$TMP_DIR/$APP_NAME-$VERSION.zip" "$APP"
-    if [[ "$UNIVERSAL" == "1" ]]; then
-        # The submission archive predates stapling. Ship only a fresh archive
-        # whose extracted copy passes the same checks as the installed app.
-        ZIP="$APP_NAME-$VERSION-macos-universal.zip"
-        ditto -c -k --keepParent "$APP" "$TMP_DIR/$ZIP"
-        "$SCRIPT_DIR/verify-macos-release.sh" "$TMP_DIR/$ZIP" "$VERSION"
-        mkdir -p "$REPO/dist"
-        mv "$TMP_DIR/$ZIP" "$REPO/dist/$ZIP"
-        (cd "$REPO/dist" && shasum -a 256 "$ZIP" > "$ZIP.sha256")
-        echo "✓  Verified macOS download: $REPO/dist/$ZIP"
-    fi
 fi
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then
-    DMG="$REPO/dist/$APP_NAME-$VERSION-macos.dmg"
+    DMG="$TMP_DIR/$APP_NAME-$VERSION-macos.dmg"
     echo "▶ Creating $DMG..."
     mkdir -p "$REPO/dist" "$TMP_DIR/dmg"
     ditto "$APP" "$TMP_DIR/dmg/$APP_NAME.app"
@@ -212,7 +205,10 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
     fi
     if [[ "$NOTARIZE" == "1" ]]; then
         notarize_and_staple "$DMG"
+        "$SCRIPT_DIR/verify-macos-release.sh" "$DMG" "$VERSION"
     fi
+    mv "$DMG" "$REPO/dist/"
+    DMG="$REPO/dist/$APP_NAME-$VERSION-macos.dmg"
     (cd "$REPO/dist" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
     echo "✓  Packaged: $DMG"
 fi
