@@ -106,14 +106,3 @@ fn main() -> iced::Result {
 
     dashboard::run(&runtime, &cli)
 }
-
-#[cfg(target_os = "linux")]
-fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
-    window::settings::PlatformSpecific {
-        application_id: match std::env::var("FLATPAK_ID").as_deref() {
-            Ok("io.github.sudoshi.RustTop") => "io.github.sudoshi.RustTop".into(),
-            _ => "rust_top".into(),
-        },
-        ..Default::default()
-    }
-}

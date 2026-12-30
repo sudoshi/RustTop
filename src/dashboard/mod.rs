@@ -1212,6 +1212,17 @@ impl Drop for App {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
+    window::settings::PlatformSpecific {
+        application_id: match std::env::var("FLATPAK_ID").as_deref() {
+            Ok("io.github.sudoshi.RustTop") => "io.github.sudoshi.RustTop".into(),
+            _ => "rust_top".into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn run(runtime: &RuntimeOptions, cli: &Cli) -> iced::Result {
     let app = App::new(runtime, cli);
     let size = app.viewport;
@@ -1228,7 +1239,7 @@ pub fn run(runtime: &RuntimeOptions, cli: &Cli) -> iced::Result {
         .window(window::Settings {
             size,
             #[cfg(target_os = "linux")]
-            platform_specific: crate::platform_specific_window_settings(),
+            platform_specific: platform_specific_window_settings(),
             resizable: true,
             min_size: Some(MINI),
             transparent: true,
