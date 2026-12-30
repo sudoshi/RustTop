@@ -1,4 +1,9 @@
 /target
+/dist/
+.build/
+
+# Local Apple signing credentials and certificates
+/signing/
 
 # macOS
 .DS_Store
