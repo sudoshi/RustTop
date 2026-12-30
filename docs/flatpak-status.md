@@ -51,8 +51,6 @@ Validate at minimum:
 - AMD GPU sysfs and hwmon paths are visible enough for useful telemetry.
 - NVIDIA NVML discovery works only if the host driver libraries are accessible;
   document the expected failure mode otherwise.
-- Process kill behavior is either blocked, limited, or clearly documented inside
-  the sandbox.
 - `/proc` and `/sys` access pass Flathub review expectations for a system
   monitor.
 
@@ -65,8 +63,7 @@ Validate at minimum:
 - [ ] Test on a system with no discrete GPU.
 - [ ] Test on Linux AMD GPU hardware.
 - [ ] Test on Linux NVIDIA GPU hardware with NVML available.
-- [ ] Confirm whether process listing and kill actions are host-visible,
-  sandbox-limited, or disabled.
+- [ ] Confirm whether process listing is host-visible or sandbox-limited.
 - [ ] Document any sandbox-limited panels in `docs/platform-support.md`.
 - [ ] Review requested permissions before Flathub submission.
 

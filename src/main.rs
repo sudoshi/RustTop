@@ -4,8 +4,6 @@ mod config;
 mod dashboard;
 mod export;
 mod metrics;
-mod theme;
-mod ui;
 
 use api::{run_api_server, ApiServerOptions};
 use clap::Parser;
@@ -14,10 +12,7 @@ use export::{
     append_history_snapshot, history_path, write_csv_snapshot, write_incident_bundle,
     write_json_snapshot, SystemSnapshot,
 };
-use iced::window;
-use iced::{Settings, Size, Task};
 use metrics::SystemMetrics;
-use ui::app::RustTop;
 
 fn main() -> iced::Result {
     let cli = Cli::parse();
@@ -42,7 +37,7 @@ fn main() -> iced::Result {
 
     if one_shot_mode {
         let mut metrics = SystemMetrics::new(
-            runtime.panels.gpu,
+            runtime.export_gpu,
             runtime.default_sort.clone(),
             runtime.sort_ascending,
         );
@@ -109,61 +104,5 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
-    if cli.dashboard || cli.mini || (cfg!(target_os = "macos") && !cli.classic) {
-        return dashboard::run(&runtime, &cli);
-    }
-
-    let icon =
-        window::icon::from_file_data(include_bytes!("../assets/icons/rust_top.png"), None).ok();
-
-    let mut window_settings = window::Settings {
-        size: Size::new(runtime.window.width, runtime.window.height),
-        min_size: Some(Size::new(
-            runtime.window.min_width,
-            runtime.window.min_height,
-        )),
-        transparent: runtime.transparent_background,
-        platform_specific: platform_specific_window_settings(),
-        ..Default::default()
-    };
-    window_settings.icon = icon;
-
-    iced::application("RustTop — System Monitor", RustTop::update, RustTop::view)
-        .subscription(RustTop::subscription)
-        .theme(RustTop::theme)
-        .style(RustTop::style)
-        .settings(Settings {
-            id: Some("rust_top".to_string()),
-            ..Settings::default()
-        })
-        .window(window_settings)
-        .antialiasing(true)
-        .run_with(move || {
-            let app = RustTop::new(runtime);
-            (app, Task::none())
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
-    window::settings::PlatformSpecific {
-        application_id: match std::env::var("FLATPAK_ID").as_deref() {
-            Ok("io.github.sudoshi.RustTop") => "io.github.sudoshi.RustTop".into(),
-            _ => "rust_top".into(),
-        },
-        ..Default::default()
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
-    window::settings::PlatformSpecific {
-        titlebar_transparent: true,
-        ..Default::default()
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
-    window::settings::PlatformSpecific::default()
+    dashboard::run(&runtime, &cli)
 }

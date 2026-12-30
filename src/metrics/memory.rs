@@ -1,9 +1,5 @@
 use sysinfo::System;
 
-use super::history::HistoryBuffer;
-use super::units;
-
-const HISTORY_SIZE: usize = 120;
 #[cfg(target_os = "macos")]
 const MACOS_MEMORY_DETAILS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -19,8 +15,6 @@ pub struct MemoryMetrics {
     pub wired_memory: Option<u64>,
     pub compressed_memory: Option<u64>,
     pub pressure_level: Option<&'static str>,
-    pub mem_history: HistoryBuffer<f32>,
-    pub swap_history: HistoryBuffer<f32>,
     #[cfg(target_os = "macos")]
     last_macos_details_refresh: Option<std::time::Instant>,
 }
@@ -57,8 +51,6 @@ impl MemoryMetrics {
             wired_memory: None,
             compressed_memory: None,
             pressure_level: None,
-            mem_history: HistoryBuffer::new(HISTORY_SIZE),
-            swap_history: HistoryBuffer::new(HISTORY_SIZE),
             #[cfg(target_os = "macos")]
             last_macos_details_refresh: None,
         }
@@ -83,14 +75,7 @@ impl MemoryMetrics {
             0.0
         };
 
-        self.mem_history.push(self.mem_usage_percent);
-
-        self.swap_history.push(self.swap_usage_percent);
         self.update_platform_details();
-    }
-
-    pub fn format_bytes(bytes: u64) -> String {
-        units::format_binary_bytes(bytes)
     }
 
     fn update_platform_details(&mut self) {
@@ -214,15 +199,7 @@ fn parse_macos_page_count(output: &str, label: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_macos_vm_stat, MemoryMetrics, MemoryPressureLevel};
-
-    #[test]
-    fn formats_bytes_at_binary_boundaries() {
-        assert_eq!(MemoryMetrics::format_bytes(512), "512 B");
-        assert_eq!(MemoryMetrics::format_bytes(1024), "1.0 KiB");
-        assert_eq!(MemoryMetrics::format_bytes(1024 * 1024), "1.0 MiB");
-        assert_eq!(MemoryMetrics::format_bytes(1024 * 1024 * 1024), "1.0 GiB");
-    }
+    use super::{parse_macos_vm_stat, MemoryPressureLevel};
 
     #[test]
     fn parses_macos_vm_stat_breakdown() {

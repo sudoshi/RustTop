@@ -5,6 +5,8 @@ on:
     paths:
       - 'assets/icons/**'
       - 'build.rs'
+      - 'src/**'
+      - 'Cargo.*'
       - 'assets/windows/**'
       - 'scripts/package-windows-msi.ps1'
       - 'scripts/build-macos-app.sh'
@@ -78,6 +80,20 @@ jobs:
 
       - name: Verify icons in the Debian installer
         run: python3 scripts/check-icons.py linux "$RUNNER_TEMP/deb"
+
+      - name: Install the package and open its default window
+        run: |
+          sudo apt-get install -y ./dist/*.deb xvfb xauth imagemagick x11-utils \
+            libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 mesa-vulkan-drivers
+          xvfb-run -a -s "-screen 0 1700x960x24" bash scripts/check-linux-window.sh dashboard.png
+
+      - name: Upload the window screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-dashboard-screenshot
+          path: dashboard.png
+          if-no-files-found: warn
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

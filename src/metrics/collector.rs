@@ -26,26 +26,10 @@ pub struct SystemMetrics {
     pub os_version: String,
     pub kernel_version: String,
     pub uptime: u64,
-    pub collector_status: CollectorStatus,
     pub last_refresh_duration: Option<Duration>,
     pub last_refresh_completed_at: Option<SystemTime>,
     system: System,
     tick_count: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CollectorStatus {
-    Starting,
-    Ok,
-}
-
-impl CollectorStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            CollectorStatus::Starting => "starting",
-            CollectorStatus::Ok => "ok",
-        }
-    }
 }
 
 impl SystemMetrics {
@@ -76,7 +60,6 @@ impl SystemMetrics {
             os_version,
             kernel_version,
             uptime: 0,
-            collector_status: CollectorStatus::Starting,
             last_refresh_duration: None,
             last_refresh_completed_at: None,
             system,
@@ -115,32 +98,5 @@ impl SystemMetrics {
         self.uptime = System::uptime();
         self.last_refresh_duration = Some(started.elapsed());
         self.last_refresh_completed_at = Some(SystemTime::now());
-        self.collector_status = CollectorStatus::Ok;
-    }
-
-    pub fn format_uptime(&self) -> String {
-        let days = self.uptime / 86400;
-        let hours = (self.uptime % 86400) / 3600;
-        let minutes = (self.uptime % 3600) / 60;
-        let seconds = self.uptime % 60;
-
-        if days > 0 {
-            format!("{}d {}h {}m {}s", days, hours, minutes, seconds)
-        } else if hours > 0 {
-            format!("{}h {}m {}s", hours, minutes, seconds)
-        } else {
-            format!("{}m {}s", minutes, seconds)
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CollectorStatus;
-
-    #[test]
-    fn collector_status_has_stable_labels() {
-        assert_eq!(CollectorStatus::Starting.as_str(), "starting");
-        assert_eq!(CollectorStatus::Ok.as_str(), "ok");
     }
 }

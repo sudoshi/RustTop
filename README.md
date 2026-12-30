@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/sudoshi/RustTop/releases">Downloads</a> &bull;
   <a href="#live-dashboard">Live dashboard</a> &bull;
-  <a href="#features">Classic</a> &bull;
+  <a href="#features">Features</a> &bull;
   <a href="#installation">Installation</a> &bull;
   <a href="#building-from-source">Build</a> &bull;
   <a href="#configuration">Configuration</a> &bull;
@@ -20,15 +20,15 @@
   <a href="ROADMAP.md">Roadmap</a>
 </p>
 
-![RustTop 0.4.0 live dashboard showing CPU threads, load gauges, network traffic, processes, temperatures and storage](assets/screenshot.png)
+![RustTop live dashboard showing CPU threads, load gauges, network traffic, processes, temperatures and storage](assets/screenshot.png)
 
 ## Overview
 
 RustTop is a desktop system monitor for Linux, macOS, and Windows. It pairs a GPU-accelerated `iced` interface with Rust-native collectors for CPU, memory, disk, network, process, GPU, battery, and sensor data.
 
-The macOS app opens the live dashboard at 1,623 × 860 points on first launch, excluding the title bar. It remembers later resizes. CPU threads are on the left, CPU, RAM and GPU gauges sit above network activity in the middle, and processes, thermals and storage are on the right. Resize the window to scale text and charts together. Extra vertical space adds process rows. The gaps between panels are 20% transparent by default.
+RustTop opens the live dashboard at 1,623 × 860 points on first launch, excluding the title bar. It remembers later resizes. CPU threads are on the left, CPU, RAM and GPU gauges sit above network activity in the middle, and processes, thermals and storage are on the right. Resize the window to scale text and charts together. Extra vertical space adds process rows. The gaps between panels are 20% transparent by default.
 
-Use `--dashboard` to open this view on other platforms or `--classic` for the original configurable interface on macOS. Linux and Windows still open Classic by default.
+The dashboard is the only interface on Linux, macOS and Windows.
 
 ### Live dashboard
 
@@ -55,7 +55,7 @@ The recorder keeps samples in memory for the current session. It starts with a 1
 
 ## Current Release
 
-Version `v0.4.0` introduces the resizable live dashboard with half-second polling, process history, a flight recorder and Mini mode. The Classic interface remains available on every platform.
+Version `v0.4.1` makes the live dashboard the only interface on every platform. The Classic interface and its `--classic` option have been removed. Existing configuration files still load, and settings that applied only to Classic are ignored.
 
 Choose a package for your platform on the [GitHub Releases page](https://github.com/sudoshi/RustTop/releases).
 
@@ -67,32 +67,14 @@ Choose a package for your platform on the [GitHub Releases page](https://github.
 
 ## Features
 
-The Classic interface supports configurable panels and process controls.
-
-<details>
-<summary>View the Classic interface</summary>
-
-![RustTop Classic](assets/screenshot-classic.png)
-
-</details>
-
-- **System Load Gauges** - CPU, GPU, and system memory are shown side by side at the top of the app as radial gauges with live percentages and warning bands.
-- **CPU** - Utilization history plus a btop-style per-core panel with usage bars, activity dots, and average/peak readings.
-- **Memory** - Memory history graph beside the CPU panel, with percentage and amount used in the panel header.
-- **GPU** - Linux AMD discovery via sysfs, NVIDIA discovery through NVML, Intel Linux detection baselines, and macOS IOKit support. The panel shows VRAM, temperature, clock, power, fan RPM where available, and utilization history.
-- **Storage** - Each mounted disk has a donut gauge showing percentage used, plus mount point, filesystem, used/total space, free space, and read/write throughput.
-- **Network** - Download and upload rates with compact sparklines.
-- **Battery** - Battery status is represented in the header as a compact battery-shaped indicator with the percentage inside it when battery data is available.
-- **Sensors** - Thermal readings from `sysinfo::Components` are available in the right-side Sensors view.
-- **Processes** - Sortable process table with filter input, match highlighting, saved filters, tree/detail modes, configurable signal actions, keyboard navigation, persisted column presets, and virtualized scrolling for large hosts.
-- **Processes/Sensors Toggle** - The right rail can switch between the process table and sensors, keeping the primary dashboard dense without hiding disk or network panels.
-- **Panel Controls** - Contract, maximize, or dock individual panels; the remaining panels reflow to fill the space, and docked panels keep live readings in a dock bar.
-- **Glass Appearance** - Charcoal glass surfaces with selectable themes, a transparency toggle, and adjustable opacity.
-- **Settings + Layouts** - In-app Customize strip (`,`) for layout presets, column split, theme, transparency, opacity, compact mode, and alerts.
-- **History, Alerts, and Exports** - Persistent JSONL history, sustained-threshold alert evaluation, JSON/CSV snapshots, and incident bundle export for scripts, reports, and troubleshooting.
-- **Optional Local API** - Default-off HTTP API with versioned JSON snapshots, active alerts, health checks, and Prometheus text metrics. Loopback is the safe default; non-loopback binds require a bearer token.
-- **Adaptive Desktop Layout** - Panels use proportional sizing, rounded containers, and a compact 1200x800 default window with an 800x500 minimum. Column split (50/50, 65/35, 35/65) and window size are remembered between sessions.
-- **Keyboard Workflow** - Common process and layout operations are available without leaving the keyboard.
+- **Live gauges** - CPU, RAM and GPU load with color bands and optional animation.
+- **CPU threads** - Usage bars and recent history for every thread.
+- **Network** - Current and historical receive and transmit rates.
+- **Processes** - Sort, filter, scroll and follow a process through recorded samples.
+- **Thermals and storage** - Temperatures where the system exposes them, capacity and disk throughput.
+- **Flight recorder** - Pause and step back through up to 60 minutes of the current session.
+- **Exports** - JSON and CSV snapshots, JSONL history samples and incident bundles from the command line.
+- **Optional local API** - Default-off HTTP API with JSON snapshots, active alerts, health checks and Prometheus metrics. Non-loopback binds require a bearer token.
 
 ## Installation
 
@@ -103,7 +85,7 @@ Download the installer for your system from [GitHub Releases](https://github.com
 From the directory containing the downloaded package, run the following commands. You can also launch RustTop from your desktop application menu.
 
 ```bash
-sudo apt install ./rust-top_0.4.0-1_amd64.deb
+sudo apt install ./rust-top_0.4.1-1_amd64.deb
 rust_top
 ```
 
@@ -113,7 +95,7 @@ Open the DMG, drag `RustTop.app` into Applications and eject the disk image. The
 
 ### Windows
 
-Open the x64 MSI and approve installation to Program Files. Launch RustTop from the Start menu. You can remove it in **Settings → Apps → Installed apps**. The 0.4.0 Windows installer is unsigned.
+Open the x64 MSI and approve installation to Program Files. Launch RustTop from the Start menu. You can remove it in **Settings → Apps → Installed apps**. The 0.4.1 Windows installer is unsigned.
 
 ### From Source
 
@@ -196,30 +178,6 @@ curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/api/v1/sna
 curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/metrics
 ```
 
-## Classic Keyboard Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `q` | Quit |
-| `,` | Toggle the Customize strip |
-| `/` | Focus process filter |
-| `Esc` | Clear filter/selection |
-| `Up` / `Down` | Select process |
-| `Del` / `k` | Confirm then send selected signal |
-| `s` | Cycle process signal action |
-| `Enter` | Toggle process details |
-| `t` | Toggle process tree mode |
-| `f` / `w` | Cycle or save process filters |
-| `c` | Cycle process column preset |
-| `l` | Cycle layout preset |
-| `m` | Toggle compact mode |
-| `g` | Cycle theme |
-| `[` / `]` | Decrease or increase window opacity |
-| `{` / `}` | Cycle column split ratio |
-| `0` | Restore all contracted or docked panels |
-| `F1` - `F5` | Sort process table |
-| `Tab` | Reverse process sort direction |
-
 ## Configuration
 
 RustTop creates a TOML config automatically when needed. You can also provide one explicitly:
@@ -234,41 +192,14 @@ Representative config:
 [refresh]
 interval_ms = 500
 
-[appearance]
-theme = "tokyo-night"
-layout_preset = "balanced"
-compact_mode = false
-transparent_background = false
-window_opacity = 0.78        # 0.25 to 1.0
-split_ratio = "balanced"     # balanced, left-wide, right-wide
-contracted_panels = []
-docked_panels = []           # e.g. ["gpu", "network"]
-
 [panels]
-cpu = true
-memory = true
-gpu = true
-network = true
-disk = true
-battery = true
-sensors = true
-processes = true
-
-[window]
-width = 1200
-height = 800
-min_width = 800
-min_height = 500
+gpu = true                   # false skips GPU collection in exports and the API
 
 [process_table]
 default_sort = "cpu"
 sort_ascending = false
-columns = ["pid", "name", "cpu", "memory", "status"]
-saved_filters = []
 
 [history]
-enabled = false
-interval_seconds = 60
 retention_samples = 1440
 
 [alerts]
@@ -292,11 +223,7 @@ address = "127.0.0.1:9977"
 # token = "replace-me"
 ```
 
-Layout presets:
-
-- `balanced` - default dashboard with CPU, GPU, network, memory, disks, and right-side process/sensor views.
-- `focus-processes` - keeps CPU, memory, network, and process inspection prominent.
-- `minimal` - trims the interface to core CPU, memory, and network monitoring.
+`[process_table]` sets the process order in exports and the API. `[history]` applies to `--record-history`, and `[alerts]` sets the thresholds used by exports and the API. The dashboard saves its own layout in `config.dashboard.json`.
 
 ## Architecture
 
@@ -306,41 +233,28 @@ src/
 ├── alerts.rs                  # Sustained-threshold alert engine
 ├── config.rs                  # TOML config, CLI, runtime options
 ├── export.rs                  # JSON/CSV snapshots, JSONL history, incident bundles
-├── main.rs                    # Entry point, window config, icon, mode selection
-├── metrics/                   # Data collection with no GUI dependencies
-│   ├── battery.rs             # Battery capacity/health/status
-│   ├── collector.rs           # SystemMetrics orchestration
-│   ├── cpu.rs                 # CPU totals, per-core usage, history
-│   ├── disk.rs                # Mount points, capacity, disk I/O rates
-│   ├── gpu.rs                 # AMD/NVIDIA/Intel/macOS GPU telemetry
-│   ├── history.rs             # Ring-buffer metric history
-│   ├── memory.rs              # RAM and swap metrics
-│   ├── network.rs             # Interface RX/TX rates
-│   ├── process.rs             # Process sorting, filtering, tree state, signals
-│   ├── sensors.rs             # Thermal component readings
-│   └── units.rs               # Shared binary byte/rate formatting
-├── theme/
-│   ├── colors.rs              # Palette, alpha helpers, heat colors
-│   ├── glass.rs               # Glass surface, button, and pill styles
-│   └── mod.rs                 # Custom iced theme definitions
-└── ui/
-    ├── app.rs                 # Main app state, update, layout, subscriptions
-    └── widgets/
-        ├── cpu_cores.rs       # Per-core bars and activity dots
-        ├── disk_bar.rs        # Disk donut gauges and capacity details
-        ├── gpu_view.rs        # VRAM, GPU stats, utilization graph
-        ├── graph.rs           # Canvas sparkline graphs
-        ├── header.rs          # Host summary and header battery indicator
-        ├── liquid_glass.rs    # Translucent glass container widget
-        ├── network_view.rs    # RX/TX sparklines
-        ├── panel.rs           # Panel header controls and dock bar
-        ├── power_sensors.rs   # Sensor panel
-        ├── process_table.rs   # Sortable/filterable virtualized process table
-        ├── settings_panel.rs  # Layout/theme/compact/settings controls
-        └── utilization_gauges.rs # CPU/GPU/memory radial gauges
+├── main.rs                    # Entry point and mode selection
+├── dashboard/                 # The desktop interface
+│   ├── mod.rs                 # Window, state, input and layout
+│   ├── panels.rs              # Threads, network, thermals, storage and process panels
+│   ├── charts.rs              # Gauges and charts
+│   ├── history.rs             # Flight recorder samples
+│   ├── inspect.rs             # Detail views and recorder controls
+│   └── live.rs                # Background sampling
+└── metrics/                   # Data collection with no GUI dependencies
+    ├── battery.rs             # Battery capacity/health/status
+    ├── collector.rs           # SystemMetrics orchestration
+    ├── cpu.rs                 # CPU totals, per-core usage
+    ├── disk.rs                # Mount points, capacity, disk I/O rates
+    ├── gpu.rs                 # AMD/NVIDIA/Intel/macOS GPU telemetry
+    ├── memory.rs              # RAM and swap metrics
+    ├── network.rs             # Interface RX/TX rates
+    ├── process.rs             # Process list and sorting
+    ├── sensors.rs             # Thermal component readings
+    └── units.rs               # Shared binary byte/rate formatting
 ```
 
-The intended boundary is simple: `metrics/` collects and normalizes data, `ui/widgets/` renders data, and `app.rs` coordinates state, input, refresh, history persistence, and layout.
+`metrics/` collects and normalizes data. `dashboard/` samples it on a background thread and handles rendering, input and saved layout.
 
 ## Tech Stack
 
@@ -353,7 +267,6 @@ The intended boundary is simple: `metrics/` collects and normalizes data, `ui/wi
 | CLI | `clap` |
 | Config | `serde`, `serde_json`, `toml` |
 | Time | `chrono` |
-| Color | `palette` plus project theme helpers |
 | NVIDIA GPU | `nvml-wrapper`, dynamically loaded at runtime |
 | Linux AMD/Intel GPU | sysfs discovery and metrics where exposed |
 | macOS GPU | IOKit data via `ioreg` |
@@ -435,9 +348,9 @@ gh release view "v$version" --json assets --jq '.assets[] | [.name, .digest] | @
 
 ## Troubleshooting
 
-**No GPU panel on Linux?** AMD and Intel discovery use `/sys/class/drm/card*/device/`. NVIDIA requires installed NVIDIA drivers and NVML. Use `--no-gpu` if GPU probing is not useful on a host.
+**No GPU reading on Linux?** AMD and Intel discovery use `/sys/class/drm/card*/device/`. NVIDIA requires installed NVIDIA drivers and NVML. Use `--no-gpu` if GPU probing is not useful on a host.
 
-**No GPU panel on macOS?** macOS GPU telemetry depends on IOKit `IOAccelerator` data. You can inspect availability with:
+**No GPU reading on macOS?** macOS GPU telemetry depends on IOKit `IOAccelerator` data. You can inspect availability with:
 
 ```bash
 ioreg -r -c IOAccelerator -l -w 0 | grep PerformanceStatistics

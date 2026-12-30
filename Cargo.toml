@@ -1,6 +1,6 @@
 [package]
 name = "rust_top"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "A beautiful, cross-platform system monitor built in Rust"
 license = "MIT"
@@ -33,9 +33,6 @@ tokio = { version = "1", features = ["full"] }
 # Time handling
 chrono = "0.4"
 
-# Color manipulation
-palette = "0.7"
-
 # NVIDIA GPU monitoring (dynamically loads libnvidia-ml at runtime)
 nvml-wrapper = "0.10"
 
@@ -47,10 +44,9 @@ maintainer = "RustTop Contributors"
 copyright = "2026, RustTop Contributors"
 extended-description = """\
 RustTop is a beautiful, GPU-accelerated system monitor inspired by btop. \
-It displays CPU usage with per-core bars and activity dots, memory, swap, \
-disk and network rates, AMD/NVIDIA/Intel GPU baselines, battery and sensor \
-panels, sustained threshold alerts, JSON/CSV exports, incident bundles, \
-a token-protected local API, and a sortable/filterable process table. \
+It displays CPU threads, load gauges, network activity, processes, \
+temperatures and storage, with a flight recorder, AMD/NVIDIA/Intel GPU \
+baselines, JSON/CSV exports, incident bundles and a token-protected local API. \
 Built with Rust and iced for smooth 60fps rendering."""
 section = "utils"
 priority = "optional"

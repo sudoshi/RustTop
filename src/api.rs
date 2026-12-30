@@ -64,7 +64,7 @@ pub fn run_api_server(options: ApiServerOptions, runtime: RuntimeOptions) -> Res
 fn start_snapshot_sampler(runtime: RuntimeOptions) -> Arc<Mutex<SystemSnapshot>> {
     let initial_snapshot = {
         let mut metrics = SystemMetrics::new(
-            runtime.panels.gpu,
+            runtime.export_gpu,
             runtime.default_sort.clone(),
             runtime.sort_ascending,
         );
@@ -77,7 +77,7 @@ fn start_snapshot_sampler(runtime: RuntimeOptions) -> Arc<Mutex<SystemSnapshot>>
     thread::spawn(move || {
         let interval = runtime.refresh_interval.max(Duration::from_millis(250));
         let mut metrics = SystemMetrics::new(
-            runtime.panels.gpu,
+            runtime.export_gpu,
             runtime.default_sort.clone(),
             runtime.sort_ascending,
         );
