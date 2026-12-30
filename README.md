@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icons/rust_top_1024.png" width="160" height="160" alt="RustTop icon">
+  <img src="assets/icons/rt-icon-tahoe.png" width="160" height="160" alt="RustTop icon">
 </p>
 
 <h1 align="center">RustTop</h1>
@@ -20,17 +20,40 @@
 
 ---
 
-![RustTop Screenshot](assets/screenshot.png)
-
 ## Overview
 
 RustTop is a desktop system monitor for Linux, macOS, and Windows. It pairs a GPU-accelerated `iced` interface with Rust-native collectors for CPU, memory, disk, network, process, GPU, battery, and sensor data.
 
-The default dashboard is designed for real-time triage: gauges across the top show CPU, GPU, and memory pressure; detailed CPU, memory, per-core, GPU, network, and storage panels sit below them; and the right rail switches between processes and thermal sensors. Any panel can be contracted, maximized, or docked, and the rest reflow to use the space.
+The macOS app opens the live dashboard at 1,623 × 860 points on first launch, excluding the title bar. It remembers later resizes. CPU threads are on the left, CPU, RAM and GPU gauges sit above network activity in the middle, and processes, thermals and storage are on the right. Resize the window to scale text and charts together. Extra vertical space adds process rows. The gaps between panels are 20% transparent by default.
+
+Use `--dashboard` to open this view on other platforms or `--classic` for the original configurable interface on macOS. Linux and Windows still open Classic by default.
+
+### Live dashboard
+
+The default polling interval is **500 ms**. Pass `--interval 1000` for one second. On macOS, per-process traffic refreshes about every two seconds. CPU frequency, additional temperature sensors and storage capacity refresh about every five seconds. A dash marks an unavailable reading or an average with insufficient history.
+
+CPU thread bars and all three gauges use the displayed percentage. Green covers values below 33%, yellow starts at 33%, and red starts at 67%. The colors blend when a reading changes bands. Press `A` to toggle animation or launch with `--reduce-motion`.
+
+| Control | Action |
+|---|---|
+| `M` or `--mini` | Switch to Mini. Press `M` again to restore the full window size. |
+| `F` | Float the dashboard above other windows or pin Mini. |
+| `E` | Rearrange panels and gauges by dragging them. Drag the divider to resize the CPU column. |
+| `T` | Toggle transparent gaps. |
+| `1` through `4` | Inspect CPU, RAM, GPU or network details. |
+| `/` | Filter processes by name or PID. Click a column to sort, scroll to browse, or click a row to follow that process. |
+| `Space` | Pause or resume recording. |
+| `R` | Show the recorder and select a 5, 15 or 60 minute window. |
+| Hover or click a chart | Preview a moment or hold it for inspection. |
+| `←` and `→` | Step through recorded samples. |
+| `[` and `]` | Jump between recorded events. |
+| `L` | Return to live readings. |
+
+The recorder keeps samples in memory for the current session. It starts with a 15 minute window and keeps the full process list for 90 seconds. Older samples keep up to 64 processes, prioritizing the selected process and the busiest ones. Layout, window size, recorder duration, transparency and motion settings are saved beside the configuration file in `config.dashboard.json`.
 
 ## Current Release
 
-The current release target is `v0.3.0`.
+Version `v0.4.0` introduces the resizable live dashboard with half-second polling, process history, a flight recorder and Mini mode. The Classic interface remains available on every platform.
 
 Release builds are produced by GitHub Actions from tags matching `v*`:
 
@@ -40,6 +63,10 @@ Release builds are produced by GitHub Actions from tags matching `v*`:
 - macOS universal `.app` zip for Intel and Apple Silicon.
 
 ## Features
+
+The following features and screenshot describe the Classic interface.
+
+![RustTop Classic](assets/screenshot.png)
 
 - **System Load Gauges** - CPU, GPU, and system memory are shown side by side at the top of the app as radial gauges with live percentages and warning bands.
 - **CPU** - Utilization history plus a btop-style per-core panel with usage bars, activity dots, and average/peak readings.
@@ -162,7 +189,7 @@ rust_top
 # Custom config and refresh interval
 rust_top --config ./rusttop.toml --interval 500
 
-# Disable GPU collection and hide the GPU panel
+# Disable GPU collection
 rust_top --no-gpu
 
 # Export one snapshot and exit
@@ -182,7 +209,7 @@ curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/api/v1/sna
 curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/metrics
 ```
 
-## Keyboard Shortcuts
+## Classic Keyboard Shortcuts
 
 | Shortcut | Action |
 |----------|--------|
@@ -377,9 +404,9 @@ cargo deb --no-build
 Cut a release:
 
 ```bash
-git tag -a v0.3.0 -m "Release v0.3.0"
+git tag -a v0.4.0 -m "Release v0.4.0"
 git push origin main
-git push origin v0.3.0
+git push origin v0.4.0
 ```
 
 Pushing the tag starts `.github/workflows/release.yml`, which builds platform artifacts and creates the GitHub release.

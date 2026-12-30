@@ -1,6 +1,7 @@
 mod alerts;
 mod api;
 mod config;
+mod dashboard;
 mod export;
 mod metrics;
 mod theme;
@@ -106,6 +107,10 @@ fn main() -> iced::Result {
         }
 
         return Ok(());
+    }
+
+    if cli.dashboard || cli.mini || (cfg!(target_os = "macos") && !cli.classic) {
+        return dashboard::run(&runtime, &cli);
     }
 
     let icon =

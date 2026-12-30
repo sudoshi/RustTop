@@ -2,6 +2,16 @@
 # Build a macOS .app bundle for RustTop.
 # Usage: ./scripts/build-macos-app.sh [--install]
 #   --install  Also copy the .app to /Applications
+#
+# Release options (all opt-in, via environment):
+#   RUSTTOP_APP_DIR=...        Output directory (defaults to the repository root)
+#   RUSTTOP_UNIVERSAL=1        Build x86_64 + arm64 (needs both Rust targets)
+#   RUSTTOP_SIGN_IDENTITY=...  Sign with this Developer ID Application identity
+#   RUSTTOP_PACKAGE_DMG=1      Create dist/RustTop-<version>-macos.dmg
+#   RUSTTOP_NOTARIZE=1         Notarize and staple the app (and DMG)
+#   RUSTTOP_NOTARY_PROFILE=... notarytool keychain profile; when unset, the asc
+#                              CLI and its stored API key are used
+#   RUSTTOP_LOCKED=1           Pass --locked to cargo
 
 set -euo pipefail
 
@@ -14,14 +24,64 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(grep '^version' "$REPO/Cargo.toml" | head -1 | sed 's/.*"\(.*\)"/\1/')"
 
-APP="$REPO/$APP_NAME.app"
+APP="${RUSTTOP_APP_DIR:-$REPO}/$APP_NAME.app"
 CONTENTS="$APP/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 
+UNIVERSAL="${RUSTTOP_UNIVERSAL:-0}"
+SIGN_IDENTITY="${RUSTTOP_SIGN_IDENTITY:-}"
+PACKAGE_DMG="${RUSTTOP_PACKAGE_DMG:-0}"
+NOTARIZE="${RUSTTOP_NOTARIZE:-0}"
+NOTARY_PROFILE="${RUSTTOP_NOTARY_PROFILE:-}"
+
+if [[ "$NOTARIZE" == "1" && -z "$SIGN_IDENTITY" ]]; then
+    echo "error: RUSTTOP_NOTARIZE=1 requires RUSTTOP_SIGN_IDENTITY" >&2
+    exit 1
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# Submit to Apple, require acceptance, then staple $2 (defaults to $1).
+notarize_and_staple() {
+    local artifact="$1"
+    local staple_target="${2:-$1}"
+    local result
+
+    echo "▶ Notarizing $(basename "$artifact")..."
+    if [[ -n "$NOTARY_PROFILE" ]]; then
+        result="$(xcrun notarytool submit "$artifact" --wait --output-format json \
+            --keychain-profile "$NOTARY_PROFILE")"
+    else
+        result="$(asc notarization submit --file "$artifact" --wait --output json)"
+    fi
+    echo "$result"
+    if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"Accepted"' <<<"$result"; then
+        echo "error: Apple did not accept $artifact" >&2
+        exit 1
+    fi
+    xcrun stapler staple "$staple_target"
+}
+
 # ── 1. Build ──────────────────────────────────────────────────────────────────
 echo "▶ Building $APP_NAME (release)..."
-cargo build --release --manifest-path "$REPO/Cargo.toml"
+CARGO_ARGS=(build --release --manifest-path "$REPO/Cargo.toml")
+if [[ "${RUSTTOP_LOCKED:-0}" == "1" ]]; then
+    CARGO_ARGS+=(--locked)
+fi
+if [[ "$UNIVERSAL" == "1" ]]; then
+    cargo "${CARGO_ARGS[@]}" --target x86_64-apple-darwin --target aarch64-apple-darwin
+    BUILT_BINARY="$TMP_DIR/$BINARY"
+    lipo -create \
+        "$REPO/target/x86_64-apple-darwin/release/$BINARY" \
+        "$REPO/target/aarch64-apple-darwin/release/$BINARY" \
+        -output "$BUILT_BINARY"
+    lipo "$BUILT_BINARY" -verify_arch x86_64 arm64
+else
+    cargo "${CARGO_ARGS[@]}"
+    BUILT_BINARY="$REPO/target/release/$BINARY"
+fi
 
 # ── 2. Bundle skeleton ────────────────────────────────────────────────────────
 echo "▶ Assembling $APP_NAME.app..."
@@ -29,14 +89,14 @@ rm -rf "$APP"
 mkdir -p "$MACOS_DIR" "$RESOURCES"
 
 # Copy binary
-cp "$REPO/target/release/$BINARY" "$MACOS_DIR/$BINARY"
+cp "$BUILT_BINARY" "$MACOS_DIR/$BINARY"
 
 # ── 3. Icon (.icns) ───────────────────────────────────────────────────────────
 echo "▶ Building icon..."
-ICONSET="$(mktemp -d)/$BINARY.iconset"
+ICONSET="$TMP_DIR/$BINARY.iconset"
 mkdir -p "$ICONSET"
 
-SRC="$REPO/assets/icons/rust_top_1024.png"  # 1024×1024 master
+SRC="$REPO/assets/icons/rt-icon-tahoe.png"  # 1024×1024 master
 
 # macOS iconset requires these exact filenames
 sips -z 16   16   "$SRC" --out "$ICONSET/icon_16x16.png"      >/dev/null
@@ -51,7 +111,6 @@ sips -z 512  512  "$SRC" --out "$ICONSET/icon_512x512.png"    >/dev/null
 cp            "$SRC"     "$ICONSET/icon_512x512@2x.png"
 
 iconutil -c icns "$ICONSET" --output "$RESOURCES/$BINARY.icns"
-rm -rf "$(dirname "$ICONSET")"
 
 # ── 4. Info.plist ─────────────────────────────────────────────────────────────
 cat > "$CONTENTS/Info.plist" << PLIST
@@ -105,7 +164,37 @@ cat > "$CONTENTS/Info.plist" << PLIST
 </plist>
 PLIST
 
-# ── 5. Optionally install ─────────────────────────────────────────────────────
+# ── 5. Optionally sign, notarize and package ──────────────────────────────────
+if [[ -n "$SIGN_IDENTITY" ]]; then
+    echo "▶ Signing $APP_NAME.app..."
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+    codesign --verify --deep --strict --verbose=2 "$APP"
+fi
+
+if [[ "$NOTARIZE" == "1" ]]; then
+    ditto -c -k --keepParent "$APP" "$TMP_DIR/$APP_NAME-$VERSION.zip"
+    notarize_and_staple "$TMP_DIR/$APP_NAME-$VERSION.zip" "$APP"
+fi
+
+if [[ "$PACKAGE_DMG" == "1" ]]; then
+    DMG="$REPO/dist/$APP_NAME-$VERSION-macos.dmg"
+    echo "▶ Creating $DMG..."
+    mkdir -p "$REPO/dist" "$TMP_DIR/dmg"
+    ditto "$APP" "$TMP_DIR/dmg/$APP_NAME.app"
+    ln -s /Applications "$TMP_DIR/dmg/Applications"
+    hdiutil create -volname "$APP_NAME $VERSION" -fs HFS+ \
+        -srcfolder "$TMP_DIR/dmg" -format UDZO -ov "$DMG"
+    if [[ -n "$SIGN_IDENTITY" ]]; then
+        codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+    fi
+    if [[ "$NOTARIZE" == "1" ]]; then
+        notarize_and_staple "$DMG"
+    fi
+    (cd "$REPO/dist" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+    echo "✓  Packaged: $DMG"
+fi
+
+# ── 6. Optionally install ─────────────────────────────────────────────────────
 echo ""
 echo "✓  Built: $APP"
 echo "   To run: open \"$APP\""
@@ -117,9 +206,9 @@ if [[ "${1:-}" == "--install" ]]; then
     rm -rf "$INSTALL_PATH"
     cp -R "$APP" "$INSTALL_PATH"
     echo "✓  Installed. Launch from Finder or: open /Applications/$APP_NAME.app"
-else
+elif [[ -t 0 && "$PACKAGE_DMG" != "1" ]]; then
     read -rp "Copy to /Applications? [y/N] " choice
-    if [[ "${choice,,}" == "y" ]]; then
+    if [[ "$choice" == [yY] ]]; then
         INSTALL_PATH="/Applications/$APP_NAME.app"
         rm -rf "$INSTALL_PATH"
         cp -R "$APP" "$INSTALL_PATH"

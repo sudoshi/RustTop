@@ -115,61 +115,11 @@ jobs:
             target
           key: macos-cargo-universal-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build universal binary (Intel + Apple Silicon)
-        run: |
-          cargo build --release --locked --target x86_64-apple-darwin
-          cargo build --release --locked --target aarch64-apple-darwin
-          lipo -create \
-            target/x86_64-apple-darwin/release/rust_top \
-            target/aarch64-apple-darwin/release/rust_top \
-            -output target/release/rust_top_universal
-
-      - name: Assemble .app bundle
-        run: |
-          APP="$GITHUB_WORKSPACE/RustTop.app"
-          CONTENTS="$APP/Contents"
-          mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
-
-          cp target/release/rust_top_universal "$CONTENTS/MacOS/rust_top"
-
-          # Build .icns from master PNG
-          ICONSET=$(mktemp -d)/rust_top.iconset
-          mkdir -p "$ICONSET"
-          SRC="$GITHUB_WORKSPACE/assets/icons/rust_top_1024.png"
-          sips -z 16   16   "$SRC" --out "$ICONSET/icon_16x16.png"      >/dev/null
-          sips -z 32   32   "$SRC" --out "$ICONSET/icon_16x16@2x.png"   >/dev/null
-          sips -z 32   32   "$SRC" --out "$ICONSET/icon_32x32.png"      >/dev/null
-          sips -z 64   64   "$SRC" --out "$ICONSET/icon_32x32@2x.png"   >/dev/null
-          sips -z 128  128  "$SRC" --out "$ICONSET/icon_128x128.png"    >/dev/null
-          sips -z 256  256  "$SRC" --out "$ICONSET/icon_128x128@2x.png" >/dev/null
-          sips -z 256  256  "$SRC" --out "$ICONSET/icon_256x256.png"    >/dev/null
-          sips -z 512  512  "$SRC" --out "$ICONSET/icon_256x256@2x.png" >/dev/null
-          sips -z 512  512  "$SRC" --out "$ICONSET/icon_512x512.png"    >/dev/null
-          cp "$SRC"                     "$ICONSET/icon_512x512@2x.png"
-          iconutil -c icns "$ICONSET" --output "$CONTENTS/Resources/rust_top.icns"
-
-          # Write Info.plist
-          VERSION=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
-          cat > "$CONTENTS/Info.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-              "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>CFBundleIdentifier</key><string>io.github.sudoshi.RustTop</string>
-              <key>CFBundleName</key><string>RustTop</string>
-              <key>CFBundleDisplayName</key><string>RustTop</string>
-              <key>CFBundleExecutable</key><string>rust_top</string>
-              <key>CFBundleIconFile</key><string>rust_top</string>
-              <key>CFBundleVersion</key><string>${VERSION}</string>
-              <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-              <key>CFBundlePackageType</key><string>APPL</string>
-              <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-              <key>NSHighResolutionCapable</key><true/>
-              <key>LSMinimumSystemVersion</key><string>12.0</string>
-          </dict>
-          </plist>
-          PLIST
+      - name: Build universal app (Intel + Apple Silicon)
+        env:
+          RUSTTOP_UNIVERSAL: "1"
+          RUSTTOP_LOCKED: "1"
+        run: ./scripts/build-macos-app.sh </dev/null
 
       - name: Zip .app bundle
         run: |

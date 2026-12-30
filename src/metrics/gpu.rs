@@ -162,6 +162,20 @@ impl GpuMetrics {
         }
     }
 
+    /// Sample the primary GPU every dashboard tick. Keep missing readings distinct
+    /// from zero utilization and leave the classic UI's polling policy unchanged.
+    pub(crate) fn update_for_dashboard(&mut self) -> Option<f32> {
+        #[cfg(target_os = "macos")]
+        {
+            self.devices.first_mut()?.update_macos()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.update();
+            Some(self.devices.first()?.gpu_usage)
+        }
+    }
+
     pub fn update(&mut self) {
         #[cfg(target_os = "macos")]
         let macos_due = self
@@ -321,7 +335,7 @@ fn discover_macos_gpus() -> Vec<MacOsGpuDiscovery> {
         .unwrap_or_default();
 
     let name = sp_field(&sp_out, "Chipset Model:")
-        .unwrap_or("AMD GPU")
+        .unwrap_or("GPU")
         .to_string();
     let vram_total = sp_field(&sp_out, "VRAM (Total):")
         .and_then(parse_vram_bytes)
@@ -517,23 +531,19 @@ impl GpuDeviceMetrics {
     }
 
     #[cfg(target_os = "macos")]
-    fn update_macos(&mut self) {
-        let ioreg_out = match run_ioreg() {
-            Some(o) => o,
-            None => return,
-        };
+    fn update_macos(&mut self) -> Option<f32> {
+        let ioreg_out = run_ioreg()?;
 
         // Use the non-accumulated (current-interval) statistics dict.
         // The key "PerformanceStatistics" must match exactly — the search
         // needle includes the trailing ` = {` so it won't hit
         // "PerformanceStatisticsAccum".
-        let perf = match extract_ioreg_dict(&ioreg_out, "PerformanceStatistics") {
-            Some(s) => s.to_string(),
-            None => return,
-        };
+        let perf = extract_ioreg_dict(&ioreg_out, "PerformanceStatistics")?.to_string();
 
         // GPU utilization
-        if let Some(v) = ioreg_nonnegative_f32(&perf, "GPU Activity(%)") {
+        let activity = ioreg_nonnegative_f32(&perf, "GPU Activity(%)")
+            .or_else(|| ioreg_nonnegative_f32(&perf, "Device Utilization %"));
+        if let Some(v) = activity {
             self.gpu_usage = v;
         }
 
@@ -570,6 +580,7 @@ impl GpuDeviceMetrics {
         }
 
         self.update_histories();
+        activity
     }
 
     #[cfg(not(target_os = "macos"))]
