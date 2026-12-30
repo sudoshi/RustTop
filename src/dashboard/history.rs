@@ -135,7 +135,10 @@ impl History {
             }
             prev = s.ms;
         }
-        (total >= span * 95 / 100).then(|| sum / total as f32)
+        if total == 0 || total < span * 95 / 100 {
+            return None;
+        }
+        Some(sum / total as f32)
     }
     pub fn high(&self, at: u64, i: usize) -> bool {
         let t = if i == 0 { 85. } else { 90. };

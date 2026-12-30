@@ -561,7 +561,7 @@ impl App {
         if self.mini || self.edit {
             return None;
         }
-        let index = |b: Rect| b.contains(q).then(|| (q.x - b.x) / b.width);
+        let index = |b: Rect| b.contains(q).then_some((q.x - b.x) / b.width);
         for i in 0..3 {
             let b = self.card(i);
             if let Some(offset) = index(Self::gauge_plot(b)) {
