@@ -22,7 +22,7 @@ v2.0 target matrix and does not promise parity across operating systems.
 | Disk filesystem usage and I/O | Supported | Partial | Experimental | `sysinfo::Disks`; mount point, filesystem, used/total, removable flag, and read/write throughput from `Disk::usage()`. No SMART metrics. |
 | Network counters | Supported | Partial | Experimental | `sysinfo::Networks`; rates are calculated from byte deltas and elapsed monotonic time. |
 | Process list | Supported | Partial | Experimental | `sysinfo` process list with sorting, filtering, scrolling and selection. |
-| Process details/actions | Limited | Limited | Limited | Per-process readings and history are shown. There are no process actions; signals, tree view, priority, affinity, handles, modules, open files, and sockets are not. |
+| Process details/actions | Limited | Limited | Limited | Per-process readings and history are shown. The selected process can be ended after confirmation, with a force option if it keeps running; other signals, tree view, priority, affinity, handles, modules, open files, and sockets are not. |
 | AMD GPU | Supported on Linux AMDGPU sysfs | Partial through macOS IOAccelerator path | Unsupported | Linux discovers vendor `0x1002` under `/sys/class/drm`; macOS reads IOAccelerator performance statistics where present. |
 | NVIDIA GPU | Supported when NVML is available | Unsupported in current macOS build | Experimental when NVML is available | `nvml-wrapper` is compiled on non-macOS targets and dynamically initializes NVML at runtime. |
 | Intel GPU | Linux detection baseline | Unsupported | Unsupported | Linux discovers vendor `0x8086` under `/sys/class/drm`; telemetry is limited to sysfs fields where exposed. |

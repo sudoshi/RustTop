@@ -8,7 +8,7 @@ DEB and MSI releases come from GitHub Actions; the notarized DMG is built locall
 ## What's Built
 - **Dashboard**: The only interface on every platform. CPU threads, CPU/RAM/GPU gauges, network, processes, thermals, storage, flight recorder and Mini mode. Never gate it by platform.
 - **GPU (AMD + NVIDIA)**: AMD via sysfs (`/sys/class/drm/card*/device/`), NVIDIA via NVML (nvml-wrapper crate, dynamically loads libnvidia-ml). Both show utilization, VRAM, temp, clocks, power, fan. Auto-discovers at startup. Shows "No GPU detected" gracefully when none found.
-- **Processes**: Sortable, filterable, selectable. There is no kill action.
+- **Processes**: Sortable, filterable, selectable. Ending one needs a separate confirmation (`src/dashboard/end.rs`).
 - **Keyboard Shortcuts**: See the table in README.md
 - **Refresh**: 500ms interval
 

@@ -17,6 +17,7 @@ use live::{Key, Sample};
 use std::time::{Duration, Instant};
 use std::{path::PathBuf, sync::Arc};
 mod charts;
+mod end;
 mod history;
 mod inspect;
 mod live;
@@ -277,6 +278,7 @@ struct App {
     sort: usize,
     desc: bool,
     selected: Option<Key>,
+    ending: end::Ending,
     filter: Option<String>,
     icon: Handle,
     interval: Duration,
@@ -322,6 +324,7 @@ impl App {
             sort: 1,
             desc: true,
             selected: None,
+            ending: end::Ending::new(),
             filter: None,
             interval: runtime.refresh_interval,
             received: Instant::now(),
@@ -424,7 +427,15 @@ impl App {
         )
     }
     fn page(&self) -> usize {
-        ((self.processes().height - 90.) / ROW_H).floor() as usize
+        (self.rows_height() / ROW_H).floor() as usize
+    }
+    fn rows_height(&self) -> f32 {
+        let footer = if self.end_target().is_some() {
+            end::FOOTER_H
+        } else {
+            0.
+        };
+        self.processes().height - 90. - footer
     }
     fn display_rows(&self, at: u64) -> Vec<usize> {
         let mut rows = self.rows_at(at);
@@ -871,7 +882,9 @@ impl App {
                     }
                 } else if self.processes().contains(q) {
                     let cols = self.columns();
-                    if self.search().contains(q) {
+                    if self.end_target().is_some() && self.end_bar().contains(q) {
+                        self.end_bar_down(q);
+                    } else if self.search().contains(q) {
                         self.filter.get_or_insert(String::new());
                     } else if (ROW_TOP - 34. ..ROW_TOP).contains(&q.y) && q.x < cols[3] + 16. {
                         let j = if q.x < cols[1] - 76. {
@@ -891,7 +904,7 @@ impl App {
                             .display_rows(self.held())
                             .get(((q.y - ROW_TOP) / ROW_H) as usize)
                             .map(|i| self.log.get(self.held()).tasks[*i].key);
-                        self.selected = if self.selected == pid { None } else { pid };
+                        self.select(if self.selected == pid { None } else { pid });
                     }
                 }
             }
@@ -918,14 +931,16 @@ impl App {
                 }
                 keyboard::Key::Named(keyboard::key::Named::Escape) => {
                     self.drag = None;
-                    if self.filter.is_some() {
+                    if self.end_target().is_some() && self.ending.stage == end::Stage::Confirm {
+                        self.ending.stage = end::Stage::Idle;
+                    } else if self.filter.is_some() {
                         self.filter = None;
                     } else if self.edit {
                         self.edit = false
                     } else if self.detail.is_some() {
                         self.detail = None;
                     } else if self.selected.is_some() {
-                        self.selected = None;
+                        self.select(None);
                     } else if self.hold.is_some() {
                         self.hold = None;
                         self.suppress_hover = true;
@@ -947,6 +962,8 @@ impl App {
                         self.seek(self.log.step(self.held(), true))
                     }
                 }
+                keyboard::Key::Named(keyboard::key::Named::Delete) => self.request_end(),
+                keyboard::Key::Named(keyboard::key::Named::Enter) => self.confirm_end(),
                 keyboard::Key::Named(keyboard::key::Named::Backspace) => {
                     if let Some(s) = &mut self.filter {
                         self.offset = 0;
@@ -986,6 +1003,7 @@ impl App {
                             "1" | "2" | "3" | "4" if !self.mini && !self.edit => {
                                 self.detail = Some((s.as_bytes()[0] - b'1') as usize)
                             }
+                            "k" => self.request_end(),
                             "m" => return self.update(Msg::Toggle),
                             "p" => return self.update(Msg::Pin),
                             "e" if !self.mini => return self.update(Msg::Arrange),

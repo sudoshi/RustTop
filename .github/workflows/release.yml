@@ -12,6 +12,7 @@ on:
       - 'scripts/build-macos-app.sh'
       - 'scripts/verify-macos-release.sh'
       - 'scripts/check-icons.py'
+      - 'scripts/check-linux-window.sh'
       - '.github/workflows/release.yml'
   push:
     tags:
@@ -83,7 +84,7 @@ jobs:
 
       - name: Install the package and open its default window
         run: |
-          sudo apt-get install -y ./dist/*.deb xvfb xauth imagemagick x11-utils \
+          sudo apt-get install -y ./dist/*.deb xvfb xauth imagemagick x11-utils xdotool \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 mesa-vulkan-drivers
           xvfb-run -a -s "-screen 0 1700x960x24" bash scripts/check-linux-window.sh dashboard.png
 
@@ -92,7 +93,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-dashboard-screenshot
-          path: dashboard.png
+          path: |
+            dashboard.png
+            end-dashboard.png
           if-no-files-found: warn
 
       - name: Upload artifacts

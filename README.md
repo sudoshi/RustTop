@@ -44,6 +44,7 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 | `T` | Toggle transparent gaps. |
 | `1` through `4` | Inspect CPU, RAM, GPU or network details. |
 | `/` | Filter processes by name or PID. Click a column to sort, scroll to browse, or click a row to follow that process. |
+| `K` or `Delete` | End the selected process. Confirm with `Enter` or the button; `Esc` cancels. If it keeps running, repeat to force quit. On Windows this always force quits. |
 | `Space` | Pause or resume recording. |
 | `R` | Show the recorder and select a 5, 15 or 60 minute window. |
 | Hover or click a chart | Preview a moment or hold it for inspection. |
@@ -70,7 +71,7 @@ Choose a package for your platform on the [GitHub Releases page](https://github.
 - **Live gauges** - CPU, RAM and GPU load with color bands and optional animation.
 - **CPU threads** - Usage bars and recent history for every thread.
 - **Network** - Current and historical receive and transmit rates.
-- **Processes** - Sort, filter, scroll and follow a process through recorded samples.
+- **Processes** - Sort, filter, scroll, end a process or follow it through recorded samples.
 - **Thermals and storage** - Temperatures where the system exposes them, capacity and disk throughput.
 - **Flight recorder** - Pause and step back through up to 60 minutes of the current session.
 - **Exports** - JSON and CSV snapshots, JSONL history samples and incident bundles from the command line.
@@ -238,6 +239,7 @@ src/
 │   ├── mod.rs                 # Window, state, input and layout
 │   ├── panels.rs              # Threads, network, thermals, storage and process panels
 │   ├── charts.rs              # Gauges and charts
+│   ├── end.rs                 # Ending the selected process
 │   ├── history.rs             # Flight recorder samples
 │   ├── inspect.rs             # Detail views and recorder controls
 │   └── live.rs                # Background sampling

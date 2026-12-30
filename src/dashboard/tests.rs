@@ -132,3 +132,122 @@ fn scrolled_selection_follows_identity_across_sort_changes_and_pid_reuse() {
         46.
     );
 }
+
+#[cfg(unix)]
+mod ending {
+    use super::*;
+    use crate::dashboard::end::Stage;
+    use iced::keyboard::{key::Named, Key as K};
+    use std::process::{Child, Command};
+
+    fn press(a: &mut App, key: K) {
+        let _ = a.update(Msg::Key(key));
+    }
+    fn k() -> K {
+        K::Character("k".into())
+    }
+    fn child(script: &str) -> Child {
+        let child = Command::new("sh").args(["-c", script]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        child
+    }
+    fn started(pid: u32) -> u64 {
+        let id = sysinfo::Pid::from_u32(pid);
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[id]), true);
+        sys.process(id).unwrap().start_time()
+    }
+    fn selecting(key: Key) -> App {
+        let mut a = app();
+        let mut s = sample(500, 0.);
+        s.tasks = vec![live::Process {
+            key,
+            name: "target".into(),
+            cpu: 0.,
+            memory: 0,
+            status: sysinfo::ProcessStatus::Run,
+            io: None,
+            net: None,
+        }];
+        let _ = a.update(Msg::Reading(Arc::new(s)));
+        let q = p(a.processes().x + 30., ROW_TOP + 8.);
+        let _ = a.update(Msg::Down(q));
+        assert_eq!(a.selected, Some(key));
+        a
+    }
+    fn exited(child: &mut Child) -> bool {
+        (0..40).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            child.try_wait().unwrap().is_some()
+        })
+    }
+
+    #[test]
+    fn needs_confirmation_and_can_be_cancelled() {
+        let mut target = child("exec sleep 30");
+        let mut a = selecting((target.id(), started(target.id())));
+        press(&mut a, K::Named(Named::Enter));
+        assert_eq!(a.ending.stage, Stage::Idle);
+        // Repeating the shortcut never confirms it.
+        press(&mut a, k());
+        press(&mut a, k());
+        assert_eq!(a.ending.stage, Stage::Confirm);
+        press(&mut a, K::Named(Named::Escape));
+        press(&mut a, K::Named(Named::Enter));
+        assert_eq!(a.ending.stage, Stage::Idle);
+        // A hidden confirmation cannot be accepted.
+        press(&mut a, k());
+        a.detail = Some(0);
+        press(&mut a, K::Named(Named::Enter));
+        assert_eq!(a.ending.stage, Stage::Confirm);
+        assert!(target.try_wait().unwrap().is_none());
+        a.detail = None;
+        press(&mut a, K::Named(Named::Enter));
+        assert_eq!(a.ending.stage, Stage::Sent);
+        assert!(exited(&mut target));
+    }
+
+    #[test]
+    fn buttons_escalate_to_force_quit() {
+        let mut target = child("trap '' TERM; while :; do sleep 0.1; done");
+        let mut a = selecting((target.id(), started(target.id())));
+        let click = |a: &mut App, b: Rect| {
+            let _ = a.update(Msg::Down(b.center()));
+        };
+        // Two clicks in the same place cancel instead of confirming.
+        let first = a.end_button();
+        click(&mut a, first);
+        click(&mut a, first);
+        assert_eq!(a.ending.stage, Stage::Idle);
+        for force in [false, true] {
+            for _ in 0..2 {
+                let b = a.end_button();
+                click(&mut a, b);
+            }
+            assert_eq!((a.ending.stage, a.ending.force), (Stage::Sent, force));
+            if !force {
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(target.try_wait().unwrap().is_none());
+            }
+        }
+        assert!(exited(&mut target));
+    }
+
+    #[test]
+    fn refuses_reused_and_reserved_pids() {
+        let mut target = child("exec sleep 30");
+        for (key, expected) in [
+            ((target.id(), started(target.id()) - 60), Stage::Gone),
+            ((0, 0), Stage::Failed),
+            ((1, 0), Stage::Failed),
+        ] {
+            let mut a = selecting(key);
+            press(&mut a, K::Named(Named::Delete));
+            press(&mut a, K::Named(Named::Enter));
+            assert_eq!(a.ending.stage, expected);
+        }
+        assert!(target.try_wait().unwrap().is_none());
+        target.kill().unwrap();
+        target.wait().unwrap();
+    }
+}

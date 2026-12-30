@@ -277,7 +277,7 @@ impl App {
         let max = rows.len().saturating_sub(page);
         let skip = self.offset.min(max);
         if max > 0 {
-            let height = b.height - 92.;
+            let height = self.rows_height() - 2.;
             let len = (height * page as f32 / rows.len() as f32).max(20.);
             let y = ROW_TOP + (height - len) * skip as f32 / max as f32;
             f.fill(&shape(r(x + w - 7., y, 3., len), 1.5), c(MUT, 0.58));
@@ -331,6 +331,7 @@ impl App {
                 MUT,
             );
         }
+        self.draw_end_bar(f, v.at);
     }
     pub(super) fn compact(&self, f: &mut Frame) {
         let v = self.snapshot(None);
