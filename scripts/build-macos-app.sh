@@ -6,9 +6,10 @@
 # Release options (all opt-in, via environment):
 #   RUSTTOP_APP_DIR=...        Output directory (defaults to the repository root)
 #   RUSTTOP_UNIVERSAL=1        Build x86_64 + arm64 (needs both Rust targets)
-#   RUSTTOP_SIGN_IDENTITY=...  Sign with this Developer ID Application identity
+#   RUSTTOP_SIGN_IDENTITY=...  Developer ID Application fingerprint (overrides local .cer)
 #   RUSTTOP_PACKAGE_DMG=1      Create dist/RustTop-<version>-macos.dmg
-#   RUSTTOP_NOTARIZE=1         Notarize and staple the app (and DMG)
+#   RUSTTOP_NOTARIZE=1         Notarize and staple the app (and DMG). Universal builds
+#                              also produce a verified ZIP and SHA-256 checksum.
 #   RUSTTOP_NOTARY_PROFILE=... notarytool keychain profile; when unset, the asc
 #                              CLI and its stored API key are used
 #   RUSTTOP_LOCKED=1           Pass --locked to cargo
@@ -36,8 +37,19 @@ NOTARIZE="${RUSTTOP_NOTARIZE:-0}"
 NOTARY_PROFILE="${RUSTTOP_NOTARY_PROFILE:-}"
 
 if [[ "$NOTARIZE" == "1" && -z "$SIGN_IDENTITY" ]]; then
-    echo "error: RUSTTOP_NOTARIZE=1 requires RUSTTOP_SIGN_IDENTITY" >&2
-    exit 1
+    # Two certificates can share a display name during rotation. The public
+    # certificate selects the exact private key already held by Keychain.
+    CERT="$REPO/signing/developer-id-application-current.cer"
+    if [[ ! -f "$CERT" ]] || ! openssl x509 -inform DER -in "$CERT" -noout -checkend 0 >/dev/null; then
+        echo "error: set RUSTTOP_SIGN_IDENTITY or provide a valid $CERT" >&2
+        exit 1
+    fi
+    SIGN_IDENTITY="$(openssl x509 -inform DER -in "$CERT" -noout -sha1 -fingerprint | cut -d= -f2 | tr -d ':')"
+    if ! security find-identity -v -p codesigning |
+        awk -v fp="$SIGN_IDENTITY" '$2 == fp && /Developer ID Application:/ {found=1} END {exit !found}'; then
+        echo "error: the selected Developer ID Application identity is unavailable in Keychain" >&2
+        exit 1
+    fi
 fi
 
 TMP_DIR="$(mktemp -d)"
@@ -174,6 +186,17 @@ fi
 if [[ "$NOTARIZE" == "1" ]]; then
     ditto -c -k --keepParent "$APP" "$TMP_DIR/$APP_NAME-$VERSION.zip"
     notarize_and_staple "$TMP_DIR/$APP_NAME-$VERSION.zip" "$APP"
+    if [[ "$UNIVERSAL" == "1" ]]; then
+        # The submission archive predates stapling. Ship only a fresh archive
+        # whose extracted copy passes the same checks as the installed app.
+        ZIP="$APP_NAME-$VERSION-macos-universal.zip"
+        ditto -c -k --keepParent "$APP" "$TMP_DIR/$ZIP"
+        "$SCRIPT_DIR/verify-macos-release.sh" "$TMP_DIR/$ZIP" "$VERSION"
+        mkdir -p "$REPO/dist"
+        mv "$TMP_DIR/$ZIP" "$REPO/dist/$ZIP"
+        (cd "$REPO/dist" && shasum -a 256 "$ZIP" > "$ZIP.sha256")
+        echo "✓  Verified macOS download: $REPO/dist/$ZIP"
+    fi
 fi
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then

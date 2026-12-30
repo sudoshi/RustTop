@@ -5,6 +5,8 @@ on:
     paths:
       - 'assets/icons/**'
       - 'build.rs'
+      - 'scripts/build-macos-app.sh'
+      - 'scripts/verify-macos-release.sh'
       - 'scripts/check-icons.py'
       - '.github/workflows/release.yml'
   push:
@@ -122,6 +124,8 @@ jobs:
           name: windows-x86_64
           path: dist/
 
+  # Validate both architectures on GitHub. Only the local Developer ID build
+  # produces the notarized Mac download, which is attached separately.
   build-macos:
     runs-on: macos-latest   # Apple Silicon; we cross-compile Intel too for a universal binary
     steps:
@@ -150,18 +154,6 @@ jobs:
       - name: Verify standard and Retina app icon sizes
         run: python3 scripts/check-icons.py macos RustTop.app
 
-      - name: Zip .app bundle
-        run: |
-          mkdir -p dist
-          cd "$GITHUB_WORKSPACE"
-          zip -r dist/RustTop-macos-universal.zip RustTop.app
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-universal
-          path: dist/
-
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -171,16 +163,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download all artifacts
+      - name: Download Linux packages
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          name: linux-x86_64-unknown-linux-gnu
+          path: artifacts/linux
 
-      - name: Create GitHub Release
+      - name: Download Windows executable
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+          path: artifacts/windows
+
+      - name: Publish Linux and Windows packages
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
-            artifacts/**/*
+            artifacts/linux/rust_top-linux-amd64
+            artifacts/linux/rust-top_*_amd64.deb
+            artifacts/linux/RustTop-linux-amd64.tar.gz
+            artifacts/windows/rust_top-windows-x86_64.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

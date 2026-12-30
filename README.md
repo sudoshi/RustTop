@@ -394,7 +394,7 @@ The macOS bundle uses the 1× and 2× sizes of `assets/icons/rt-icon-tahoe.png`.
 
 ## Release Process
 
-Local preflight:
+Run the preflight checks on Linux before tagging a release.
 
 ```bash
 cargo fmt --check
@@ -406,15 +406,36 @@ cargo build --release --locked
 cargo deb --no-build
 ```
 
-Cut a release:
+### Prepare the macOS download
+
+GitHub Actions checks the universal Mac build and its icons. **Only Linux and Windows downloads are published automatically.** Build the Mac ZIP on a signing Mac from the same commit as the tag.
+
+Install a valid Developer ID Application identity in Keychain. Export its public certificate as DER to `signing/developer-id-application-current.cer` in this checkout, or set `RUSTTOP_SIGN_IDENTITY` to the identity's fingerprint. The explicit setting takes priority. When rotating certificates, replace the local public certificate and keep private keys in Keychain. Git ignores `signing/`.
+
+Use a configured `asc` account or set `RUSTTOP_NOTARY_PROFILE` to a `notarytool` Keychain profile. These commands submit the universal app to Apple, staple the ticket, and verify the extracted ZIP before writing it to `dist/`.
 
 ```bash
-git tag -a v0.4.0 -m "Release v0.4.0"
-git push origin main
-git push origin v0.4.0
+version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
+RUSTTOP_APP_DIR="$PWD/dist" RUSTTOP_LOCKED=1 RUSTTOP_UNIVERSAL=1 \
+  RUSTTOP_NOTARIZE=1 ./scripts/build-macos-app.sh </dev/null
+zip="dist/RustTop-$version-macos-universal.zip"
+./scripts/verify-macos-release.sh "$zip" "$version"
 ```
 
-Pushing the tag starts `.github/workflows/release.yml`, which builds platform artifacts and creates the GitHub release.
+### Publish
+
+Tag the tested commit on `main`. Pushing the tag starts the release workflow.
+
+```bash
+git tag -a "v$version" -m "Release v$version"
+git push origin "v$version"
+```
+
+Once GitHub has created the release, attach the verified, stapled ZIP and its checksum from the signing Mac.
+
+```bash
+gh release upload "v$version" "$zip" "$zip.sha256"
+```
 
 ## Troubleshooting
 
