@@ -1,12 +1,18 @@
 name: Release
 
 on:
+  pull_request:
+    paths:
+      - 'assets/icons/**'
+      - 'build.rs'
+      - 'scripts/check-icons.py'
+      - '.github/workflows/release.yml'
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -56,6 +62,14 @@ jobs:
           cp target/${{ matrix.target }}/release/rust_top dist/rust_top-linux-amd64
           cp target/${{ matrix.target }}/debian/*.deb dist/
 
+      - name: Verify installed icons and package a portable desktop launcher
+        run: |
+          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/deb"
+          python3 scripts/check-icons.py linux "$RUNNER_TEMP/deb"
+          cd "$RUNNER_TEMP/deb/usr"
+          sed -i 's|^Exec=/usr/bin/rust_top|Exec=rust_top|' share/applications/rust_top.desktop
+          tar -czf "$GITHUB_WORKSPACE/dist/RustTop-linux-amd64.tar.gz" bin/rust_top share/applications share/icons
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -83,6 +97,9 @@ jobs:
 
       - name: Build release binary
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Verify all embedded executable icon sizes
+        run: python scripts/check-icons.py windows target/x86_64-pc-windows-msvc/release/rust_top.exe
 
       - name: Prepare artifacts
         shell: pwsh
@@ -121,6 +138,9 @@ jobs:
           RUSTTOP_LOCKED: "1"
         run: ./scripts/build-macos-app.sh </dev/null
 
+      - name: Verify standard and Retina app icon sizes
+        run: python3 scripts/check-icons.py macos RustTop.app
+
       - name: Zip .app bundle
         run: |
           mkdir -p dist
@@ -134,6 +154,9 @@ jobs:
           path: dist/
 
   release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
