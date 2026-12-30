@@ -3,43 +3,26 @@
 ## Project Status
 Fully working Rust GUI system monitor built with `iced` (GPU-accelerated) and `sysinfo`.
 Running on Ubuntu Linux with .deb packaging, GitHub Releases CI, and AMD GPU support verified.
-v0.1.1 released via GitHub Actions.
+DEB and MSI releases come from GitHub Actions; the notarized DMG is built locally.
 
 ## What's Built
-- **CPU**: Global gauge, history graph, per-core bars with btop-style activity dots
-- **Memory/Swap**: Gauges + history graphs
-- **Network**: RX/TX rate graphs per interface
-- **Disks**: Usage per mount point with heat-colored percentages
+- **Dashboard**: The only interface on every platform. CPU threads, CPU/RAM/GPU gauges, network, processes, thermals, storage, flight recorder and Mini mode. Never gate it by platform.
 - **GPU (AMD + NVIDIA)**: AMD via sysfs (`/sys/class/drm/card*/device/`), NVIDIA via NVML (nvml-wrapper crate, dynamically loads libnvidia-ml). Both show utilization, VRAM, temp, clocks, power, fan. Auto-discovers at startup. Shows "No GPU detected" gracefully when none found.
-- **Processes**: Sortable (PID/Name/CPU/Mem/Status), filterable, keyboard-navigable with selection and kill support
-- **Keyboard Shortcuts**: q quit, / filter, Esc clear, Up/Down select, k/Del kill, F1-F5 sort, Tab reverse. Help bar at bottom.
-- **Theme**: Dark Tokyo Night palette, neon accents, heat colors (green->yellow->red)
+- **Processes**: Sortable, filterable, selectable. There is no kill action.
+- **Keyboard Shortcuts**: See the table in README.md
 - **Refresh**: 500ms interval
 
 ## Architecture
 ```
 src/
-├── main.rs                    # Entry point, iced app config (1200x800 window)
-├── metrics/                   # Data collection layer
-│   ├── collector.rs           # SystemMetrics orchestrator
-│   ├── cpu.rs, memory.rs      # Per-core history, usage tracking
-│   ├── disk.rs, network.rs    # Disk/network stats
-│   ├── gpu.rs                 # GPU metrics (AMD sysfs + NVIDIA NVML)
-│   └── process.rs             # Process list with sort/filter/kill
-├── theme/
-│   ├── mod.rs                 # Custom iced dark theme
-│   └── colors.rs              # Full color palette + heat_color() + lerp
-└── ui/
-    ├── app.rs                 # Main app state, update, view, keyboard subscription
-    └── widgets/               # All visual components
-        ├── graph.rs           # Canvas sparkline with gradient fill + glow dot
-        ├── gauge.rs           # Arc gauge with heat coloring (available, unused)
-        ├── cpu_cores.rs       # btop-style 4-column per-core bars + activity dots
-        ├── gpu_view.rs        # GPU panel (AMD red / NVIDIA green, bars + stats + graph)
-        ├── header.rs          # System info bar (hostname, kernel, uptime)
-        ├── disk_bar.rs        # Disk usage with heat-colored percentages
-        ├── network_view.rs    # RX/TX sparkline graphs
-        └── process_table.rs   # Sortable, filterable, selectable process list
+├── main.rs                    # Entry point, mode selection
+├── dashboard/                 # Window, state, input, panels, charts, recorder, sampling
+└── metrics/                   # Data collection layer
+    ├── collector.rs           # SystemMetrics orchestrator
+    ├── cpu.rs, memory.rs      # Usage readings
+    ├── disk.rs, network.rs    # Disk/network stats
+    ├── gpu.rs                 # GPU metrics (AMD sysfs + NVIDIA NVML)
+    └── process.rs             # Process list with sorting
 ```
 
 ## Packaging & Distribution

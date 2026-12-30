@@ -11,23 +11,16 @@ use crate::metrics::process::SortField;
 const DEFAULT_REFRESH_INTERVAL_MS: u64 = 500;
 const MIN_REFRESH_INTERVAL_MS: u64 = 250;
 const MAX_REFRESH_INTERVAL_MS: u64 = 60_000;
-pub const DEFAULT_WINDOW_OPACITY: f32 = 0.78;
-pub const MIN_WINDOW_OPACITY: f32 = 0.25;
-pub const MAX_WINDOW_OPACITY: f32 = 1.0;
 
 #[derive(Debug, Clone, Parser)]
 #[command(author, version, about)]
 pub struct Cli {
-    /// Use the original configurable dashboard.
-    #[arg(long, conflicts_with = "dashboard")]
-    pub classic: bool,
-
-    /// Use the live three-column dashboard (default on macOS).
-    #[arg(long)]
+    /// Accepted for launchers written for 0.4.0. The dashboard is the only interface.
+    #[arg(long, hide = true)]
     pub dashboard: bool,
 
-    /// Open the live dashboard in Mini mode.
-    #[arg(long, conflicts_with = "classic")]
+    /// Open the dashboard in Mini mode.
+    #[arg(long)]
     pub mini: bool,
 
     /// Disable animated gauge transitions.
@@ -42,15 +35,15 @@ pub struct Cli {
     #[arg(long, value_name = "MS")]
     pub interval: Option<u64>,
 
-    /// Disable GPU collection. Classic also hides the GPU panel.
+    /// Disable GPU collection.
     #[arg(long)]
     pub no_gpu: bool,
 
-    /// Disable transparent glass window mode and use an opaque backdrop.
+    /// Use an opaque backdrop instead of transparent gaps between panels.
     #[arg(long)]
     pub opaque: bool,
 
-    /// Override glass window opacity (0.25 to 1.0).
+    /// Set the opacity of the gaps between panels (0.25 to 1.0).
     #[arg(long, value_name = "ALPHA")]
     pub opacity: Option<f32>,
 
@@ -86,24 +79,14 @@ pub struct Cli {
 #[derive(Debug, Clone)]
 pub struct RuntimeOptions {
     pub refresh_interval: Duration,
-    pub panels: PanelVisibility,
-    pub layout_preset: LayoutPreset,
-    pub theme: String,
-    pub compact_mode: bool,
-    pub transparent_background: bool,
-    pub window_opacity: f32,
-    pub split_ratio: SplitRatio,
-    pub contracted_panels: Vec<PanelId>,
-    pub docked_panels: Vec<PanelId>,
+    /// GPU collection for exports and the API, which also honor `[panels] gpu`.
+    pub export_gpu: bool,
     pub gpu_allowed: bool,
     pub history: HistoryConfig,
     pub alerts: AlertConfig,
     pub api: ApiConfig,
     pub default_sort: SortField,
     pub sort_ascending: bool,
-    pub window: WindowConfig,
-    pub process_columns: ProcessColumnVisibility,
-    pub config: RustTopConfig,
     pub config_path: Option<PathBuf>,
 }
 
@@ -118,43 +101,17 @@ impl RuntimeOptions {
             .unwrap_or(config.refresh.interval_ms)
             .clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS);
 
-        let layout_preset = LayoutPreset::from_config_value(&config.appearance.layout_preset);
         let gpu_allowed = !cli.no_gpu;
-        let mut panels = layout_preset.apply_to(config.panels.clone());
-        if !gpu_allowed {
-            panels.gpu = false;
-        }
-
-        let transparent_background = if cli.opaque {
-            false
-        } else {
-            config.appearance.transparent_background
-        };
-        let window_opacity = cli
-            .opacity
-            .unwrap_or(config.appearance.window_opacity)
-            .clamp(MIN_WINDOW_OPACITY, MAX_WINDOW_OPACITY);
 
         Self {
             refresh_interval: Duration::from_millis(interval_ms),
-            panels,
-            layout_preset,
-            theme: config.appearance.theme.clone(),
-            compact_mode: config.appearance.compact_mode,
-            transparent_background,
-            window_opacity,
-            split_ratio: config.appearance.split_ratio,
-            contracted_panels: config.appearance.contracted_panels.clone(),
-            docked_panels: config.appearance.docked_panels.clone(),
+            export_gpu: gpu_allowed && config.panels.gpu,
             gpu_allowed,
             history: config.history.clone(),
             alerts: config.alerts.clone(),
             api: config.api.clone(),
             default_sort: parse_sort_field(&config.process_table.default_sort),
             sort_ascending: config.process_table.sort_ascending,
-            window: config.window.clone(),
-            process_columns: ProcessColumnVisibility::from_names(&config.process_table.columns),
-            config,
             config_path,
         }
     }
@@ -164,12 +121,10 @@ impl RuntimeOptions {
 #[serde(default)]
 pub struct RustTopConfig {
     pub refresh: RefreshConfig,
-    pub panels: PanelVisibility,
-    pub appearance: AppearanceConfig,
+    pub panels: PanelConfig,
     pub history: HistoryConfig,
     pub alerts: AlertConfig,
     pub api: ApiConfig,
-    pub window: WindowConfig,
     pub process_table: ProcessTableConfig,
 }
 
@@ -235,207 +190,13 @@ impl Default for RefreshConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct PanelVisibility {
-    pub cpu: bool,
-    pub memory: bool,
+pub struct PanelConfig {
     pub gpu: bool,
-    pub network: bool,
-    pub disk: bool,
-    pub battery: bool,
-    pub sensors: bool,
-    pub processes: bool,
 }
 
-impl Default for PanelVisibility {
+impl Default for PanelConfig {
     fn default() -> Self {
-        Self {
-            cpu: true,
-            memory: true,
-            gpu: true,
-            network: true,
-            disk: true,
-            battery: true,
-            sensors: true,
-            processes: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PanelId {
-    Load,
-    Cpu,
-    Cores,
-    Gpu,
-    Network,
-    Memory,
-    Storage,
-    Workspace,
-}
-
-impl PanelId {
-    pub fn label(self) -> &'static str {
-        match self {
-            PanelId::Load => "Load",
-            PanelId::Cpu => "CPU",
-            PanelId::Cores => "Cores",
-            PanelId::Gpu => "GPU",
-            PanelId::Network => "Network",
-            PanelId::Memory => "Memory",
-            PanelId::Storage => "Storage",
-            PanelId::Workspace => "Processes",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "kebab-case")]
-pub enum SplitRatio {
-    #[default]
-    Balanced,
-    LeftWide,
-    RightWide,
-}
-
-impl SplitRatio {
-    pub fn next(self) -> Self {
-        match self {
-            SplitRatio::Balanced => SplitRatio::LeftWide,
-            SplitRatio::LeftWide => SplitRatio::RightWide,
-            SplitRatio::RightWide => SplitRatio::Balanced,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            SplitRatio::Balanced => "50/50",
-            SplitRatio::LeftWide => "65/35",
-            SplitRatio::RightWide => "35/65",
-        }
-    }
-
-    pub fn portions(self) -> (u16, u16) {
-        match self {
-            SplitRatio::Balanced => (1, 1),
-            SplitRatio::LeftWide => (13, 7),
-            SplitRatio::RightWide => (7, 13),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AppearanceConfig {
-    pub theme: String,
-    pub layout_preset: String,
-    pub compact_mode: bool,
-    pub transparent_background: bool,
-    pub window_opacity: f32,
-    pub split_ratio: SplitRatio,
-    pub contracted_panels: Vec<PanelId>,
-    pub docked_panels: Vec<PanelId>,
-}
-
-impl Default for AppearanceConfig {
-    fn default() -> Self {
-        Self {
-            theme: "tokyo-night".to_string(),
-            layout_preset: "balanced".to_string(),
-            compact_mode: false,
-            transparent_background: false,
-            window_opacity: DEFAULT_WINDOW_OPACITY,
-            split_ratio: SplitRatio::Balanced,
-            contracted_panels: Vec::new(),
-            docked_panels: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutPreset {
-    Balanced,
-    FocusProcesses,
-    Minimal,
-}
-
-impl LayoutPreset {
-    pub fn from_config_value(value: &str) -> Self {
-        match value.to_ascii_lowercase().as_str() {
-            "focus-processes" | "processes" | "process-focus" => LayoutPreset::FocusProcesses,
-            "minimal" | "compact" => LayoutPreset::Minimal,
-            _ => LayoutPreset::Balanced,
-        }
-    }
-
-    pub fn config_value(self) -> &'static str {
-        match self {
-            LayoutPreset::Balanced => "balanced",
-            LayoutPreset::FocusProcesses => "focus-processes",
-            LayoutPreset::Minimal => "minimal",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            LayoutPreset::Balanced => "Balanced",
-            LayoutPreset::FocusProcesses => "Process Focus",
-            LayoutPreset::Minimal => "Minimal",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            LayoutPreset::Balanced => LayoutPreset::FocusProcesses,
-            LayoutPreset::FocusProcesses => LayoutPreset::Minimal,
-            LayoutPreset::Minimal => LayoutPreset::Balanced,
-        }
-    }
-
-    pub fn apply_to(self, panels: PanelVisibility) -> PanelVisibility {
-        match self {
-            LayoutPreset::Balanced => panels,
-            LayoutPreset::FocusProcesses => PanelVisibility {
-                cpu: true,
-                memory: true,
-                gpu: false,
-                network: true,
-                disk: false,
-                battery: false,
-                sensors: false,
-                processes: true,
-            },
-            LayoutPreset::Minimal => PanelVisibility {
-                cpu: true,
-                memory: true,
-                gpu: false,
-                network: true,
-                disk: false,
-                battery: false,
-                sensors: false,
-                processes: false,
-            },
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WindowConfig {
-    pub width: f32,
-    pub height: f32,
-    pub min_width: f32,
-    pub min_height: f32,
-}
-
-impl Default for WindowConfig {
-    fn default() -> Self {
-        Self {
-            width: 1200.0,
-            height: 800.0,
-            min_width: 800.0,
-            min_height: 500.0,
-        }
+        Self { gpu: true }
     }
 }
 
@@ -444,25 +205,19 @@ impl Default for WindowConfig {
 pub struct ProcessTableConfig {
     pub default_sort: String,
     pub sort_ascending: bool,
-    pub saved_filters: Vec<String>,
-    pub columns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryConfig {
-    pub enabled: bool,
     pub path: Option<PathBuf>,
-    pub interval_seconds: u64,
     pub retention_samples: usize,
 }
 
 impl Default for HistoryConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
             path: None,
-            interval_seconds: 60,
             retention_samples: 1_440,
         }
     }
@@ -532,115 +287,8 @@ impl Default for ProcessTableConfig {
         Self {
             default_sort: "cpu".to_string(),
             sort_ascending: false,
-            saved_filters: Vec::new(),
-            columns: default_process_columns(),
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProcessColumnVisibility {
-    pub pid: bool,
-    pub name: bool,
-    pub cpu: bool,
-    pub memory: bool,
-    pub status: bool,
-}
-
-impl ProcessColumnVisibility {
-    pub fn from_names(names: &[String]) -> Self {
-        if names.is_empty() {
-            return Self::default();
-        }
-
-        let has = |name: &str| {
-            names
-                .iter()
-                .any(|candidate| candidate.eq_ignore_ascii_case(name))
-        };
-
-        Self {
-            pid: has("pid"),
-            name: true,
-            cpu: has("cpu"),
-            memory: has("memory") || has("mem"),
-            status: has("status"),
-        }
-    }
-
-    pub fn to_names(&self) -> Vec<String> {
-        let mut names = Vec::new();
-        if self.pid {
-            names.push("pid".to_string());
-        }
-        names.push("name".to_string());
-        if self.cpu {
-            names.push("cpu".to_string());
-        }
-        if self.memory {
-            names.push("memory".to_string());
-        }
-        if self.status {
-            names.push("status".to_string());
-        }
-        names
-    }
-
-    pub fn next_preset(&self) -> Self {
-        if *self == ProcessColumnVisibility::compact() {
-            ProcessColumnVisibility::diagnostic()
-        } else if *self == ProcessColumnVisibility::diagnostic() {
-            ProcessColumnVisibility::default()
-        } else {
-            ProcessColumnVisibility::compact()
-        }
-    }
-
-    pub fn label(&self) -> &'static str {
-        if *self == ProcessColumnVisibility::compact() {
-            "Compact"
-        } else if *self == ProcessColumnVisibility::diagnostic() {
-            "Diag"
-        } else {
-            "Full"
-        }
-    }
-
-    fn compact() -> Self {
-        Self {
-            pid: false,
-            name: true,
-            cpu: true,
-            memory: true,
-            status: false,
-        }
-    }
-
-    fn diagnostic() -> Self {
-        Self {
-            pid: true,
-            name: true,
-            cpu: false,
-            memory: false,
-            status: true,
-        }
-    }
-}
-
-impl Default for ProcessColumnVisibility {
-    fn default() -> Self {
-        Self {
-            pid: true,
-            name: true,
-            cpu: true,
-            memory: true,
-            status: true,
-        }
-    }
-}
-
-fn default_process_columns() -> Vec<String> {
-    ProcessColumnVisibility::default().to_names()
 }
 
 #[derive(Debug)]
@@ -732,55 +380,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cli_overrides_refresh_interval_and_gpu_panel() {
+    fn cli_overrides_refresh_interval_and_gpu_collection() {
         let config = RustTopConfig::default();
-        let cli = Cli {
-            classic: false,
-            dashboard: false,
-            mini: false,
-            reduce_motion: false,
-            config: None,
-            interval: Some(1_000),
-            no_gpu: true,
-            opaque: false,
-            opacity: None,
-            export_json: None,
-            export_csv: None,
-            record_history: false,
-            incident_bundle: None,
-            api: false,
-            api_addr: None,
-            api_token: None,
-        };
+        let cli = Cli::parse_from(["rust_top", "--interval", "1000", "--no-gpu"]);
 
         let runtime = RuntimeOptions::from_config_and_cli(config, &cli, None);
 
         assert_eq!(runtime.refresh_interval, Duration::from_millis(1_000));
-        assert!(!runtime.panels.gpu);
+        assert!(!runtime.export_gpu);
         assert!(!runtime.gpu_allowed);
     }
 
     #[test]
     fn refresh_interval_is_clamped() {
         let config = RustTopConfig::default();
-        let cli = Cli {
-            classic: false,
-            dashboard: false,
-            mini: false,
-            reduce_motion: false,
-            config: None,
-            interval: Some(1),
-            no_gpu: false,
-            opaque: false,
-            opacity: None,
-            export_json: None,
-            export_csv: None,
-            record_history: false,
-            incident_bundle: None,
-            api: false,
-            api_addr: None,
-            api_token: None,
-        };
+        let cli = Cli::parse_from(["rust_top", "--interval", "1"]);
 
         let runtime = RuntimeOptions::from_config_and_cli(config, &cli, None);
 
@@ -791,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn config_toml_maps_expected_fields() {
+    fn config_toml_maps_fields_and_ignores_retired_classic_settings() {
         let config: RustTopConfig = toml::from_str(
             r#"
             [refresh]
@@ -852,32 +466,11 @@ mod tests {
 
         assert_eq!(config.refresh.interval_ms, 750);
         assert!(!config.panels.gpu);
-        assert!(!config.panels.network);
-        assert!(!config.panels.sensors);
-        assert_eq!(config.window.width, 1440.0);
         assert_eq!(
             parse_sort_field(&config.process_table.default_sort),
             SortField::Memory
         );
         assert!(config.process_table.sort_ascending);
-        assert_eq!(config.process_table.saved_filters, vec!["rust", "cpu>50"]);
-        assert_eq!(config.process_table.columns, vec!["name", "cpu", "memory"]);
-        assert_eq!(config.appearance.theme, "nord");
-        assert_eq!(
-            LayoutPreset::from_config_value(&config.appearance.layout_preset),
-            LayoutPreset::Minimal
-        );
-        assert!(config.appearance.compact_mode);
-        assert!(!config.appearance.transparent_background);
-        assert!((config.appearance.window_opacity - 0.65).abs() < f32::EPSILON);
-        assert_eq!(config.appearance.split_ratio, SplitRatio::LeftWide);
-        assert_eq!(config.appearance.contracted_panels, vec![PanelId::Cores]);
-        assert_eq!(
-            config.appearance.docked_panels,
-            vec![PanelId::Gpu, PanelId::Network]
-        );
-        assert!(config.history.enabled);
-        assert_eq!(config.history.interval_seconds, 30);
         assert_eq!(config.history.retention_samples, 12);
         assert!(config.alerts.enabled);
         assert!(!config.alerts.desktop_notifications);
@@ -913,113 +506,22 @@ mod tests {
     }
 
     #[test]
-    fn runtime_options_apply_layout_preset_and_appearance() {
+    fn panel_config_disables_gpu_for_exports_only() {
         let config = RustTopConfig {
-            appearance: AppearanceConfig {
-                theme: "high-contrast".to_string(),
-                layout_preset: "focus-processes".to_string(),
-                compact_mode: true,
-                transparent_background: true,
-                window_opacity: 0.72,
-                ..AppearanceConfig::default()
-            },
+            panels: PanelConfig { gpu: false },
             ..RustTopConfig::default()
         };
-        let cli = Cli {
-            classic: false,
-            dashboard: false,
-            mini: false,
-            reduce_motion: false,
-            config: None,
-            interval: None,
-            no_gpu: false,
-            opaque: false,
-            opacity: None,
-            export_json: None,
-            export_csv: None,
-            record_history: false,
-            incident_bundle: None,
-            api: false,
-            api_addr: None,
-            api_token: None,
-        };
+        let runtime =
+            RuntimeOptions::from_config_and_cli(config, &Cli::parse_from(["rust_top"]), None);
 
-        let runtime = RuntimeOptions::from_config_and_cli(config, &cli, None);
-
-        assert_eq!(runtime.layout_preset, LayoutPreset::FocusProcesses);
-        assert_eq!(runtime.theme, "high-contrast");
-        assert!(runtime.compact_mode);
-        assert!(runtime.panels.processes);
-        assert!(!runtime.panels.gpu);
-        assert!(!runtime.panels.disk);
+        assert!(!runtime.export_gpu);
+        assert!(runtime.gpu_allowed);
     }
 
     #[test]
-    fn no_gpu_cli_wins_after_layout_preset_application() {
-        let config = RustTopConfig {
-            appearance: AppearanceConfig {
-                layout_preset: "balanced".to_string(),
-                ..AppearanceConfig::default()
-            },
-            panels: PanelVisibility {
-                gpu: true,
-                ..PanelVisibility::default()
-            },
-            ..RustTopConfig::default()
-        };
-        let cli = Cli {
-            classic: false,
-            dashboard: false,
-            mini: false,
-            reduce_motion: false,
-            config: None,
-            interval: None,
-            no_gpu: true,
-            opaque: true,
-            opacity: Some(0.5),
-            export_json: None,
-            export_csv: None,
-            record_history: false,
-            incident_bundle: None,
-            api: false,
-            api_addr: None,
-            api_token: None,
-        };
-
-        let runtime = RuntimeOptions::from_config_and_cli(config, &cli, None);
-
-        assert!(!runtime.panels.gpu);
-        assert!(!runtime.gpu_allowed);
-        assert!(!runtime.transparent_background);
-        assert!((runtime.window_opacity - 0.5).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn process_column_visibility_parses_and_round_trips_names() {
-        let columns = ProcessColumnVisibility::from_names(&[
-            "name".to_string(),
-            "cpu".to_string(),
-            "mem".to_string(),
-        ]);
-
-        assert!(!columns.pid);
-        assert!(columns.name);
-        assert!(columns.cpu);
-        assert!(columns.memory);
-        assert!(!columns.status);
-        assert_eq!(columns.to_names(), vec!["name", "cpu", "memory"]);
-    }
-
-    #[test]
-    fn process_column_visibility_cycles_stable_presets() {
-        let full = ProcessColumnVisibility::default();
-        let compact = full.next_preset();
-        let diagnostic = compact.next_preset();
-
-        assert_eq!(full.label(), "Full");
-        assert_eq!(compact.label(), "Compact");
-        assert_eq!(diagnostic.label(), "Diag");
-        assert_eq!(diagnostic.next_preset(), full);
+    fn dashboard_flag_is_still_accepted_and_classic_is_gone() {
+        assert!(Cli::try_parse_from(["rust_top", "--dashboard", "--mini"]).is_ok());
+        assert!(Cli::try_parse_from(["rust_top", "--classic"]).is_err());
     }
 
     #[test]

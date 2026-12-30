@@ -2,11 +2,6 @@ use std::time::{Duration, Instant};
 
 use sysinfo::Networks;
 
-use super::history::HistoryBuffer;
-use super::units;
-
-const HISTORY_SIZE: usize = 120;
-
 #[derive(Debug, Clone)]
 pub struct NetworkInterface {
     pub name: String,
@@ -21,8 +16,6 @@ pub struct NetworkMetrics {
     pub interfaces: Vec<NetworkInterface>,
     pub total_rx_rate: u64,
     pub total_tx_rate: u64,
-    pub rx_history: HistoryBuffer<f64>,
-    pub tx_history: HistoryBuffer<f64>,
     prev_received: std::collections::HashMap<String, u64>,
     prev_transmitted: std::collections::HashMap<String, u64>,
     networks: Networks,
@@ -35,8 +28,6 @@ impl NetworkMetrics {
             interfaces: Vec::new(),
             total_rx_rate: 0,
             total_tx_rate: 0,
-            rx_history: HistoryBuffer::new(HISTORY_SIZE),
-            tx_history: HistoryBuffer::new(HISTORY_SIZE),
             prev_received: std::collections::HashMap::new(),
             prev_transmitted: std::collections::HashMap::new(),
             networks: Networks::new_with_refreshed_list(),
@@ -91,13 +82,6 @@ impl NetworkMetrics {
 
         self.total_rx_rate = total_rx;
         self.total_tx_rate = total_tx;
-
-        self.rx_history.push(total_rx as f64);
-        self.tx_history.push(total_tx as f64);
-    }
-
-    pub fn format_rate(bytes_per_sec: u64) -> String {
-        units::format_binary_rate(bytes_per_sec)
     }
 }
 
@@ -118,7 +102,7 @@ pub(crate) fn calculate_counter_rate(previous: u64, current: u64, elapsed: Durat
 mod tests {
     use std::time::Duration;
 
-    use super::{calculate_counter_rate, calculate_rate, NetworkMetrics};
+    use super::{calculate_counter_rate, calculate_rate};
 
     #[test]
     fn calculates_rates_from_elapsed_time() {
@@ -138,13 +122,5 @@ mod tests {
             calculate_counter_rate(2_000, 1_000, Duration::from_secs(1)),
             0
         );
-    }
-
-    #[test]
-    fn formats_rates_at_binary_boundaries() {
-        assert_eq!(NetworkMetrics::format_rate(512), "512 B/s");
-        assert_eq!(NetworkMetrics::format_rate(1024), "1.0 KiB/s");
-        assert_eq!(NetworkMetrics::format_rate(1024 * 1024), "1.0 MiB/s");
-        assert_eq!(NetworkMetrics::format_rate(1024 * 1024 * 1024), "1.0 GiB/s");
     }
 }

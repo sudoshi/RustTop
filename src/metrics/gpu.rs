@@ -3,22 +3,11 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
-use super::history::HistoryBuffer;
-use super::units;
-
 #[cfg(not(target_os = "macos"))]
 use nvml_wrapper::Nvml;
 
-const HISTORY_SIZE: usize = 120;
 #[cfg(target_os = "macos")]
 const MACOS_GPU_UPDATE_INTERVAL: Duration = Duration::from_secs(2);
-
-#[derive(Debug, Clone)]
-pub enum GpuVendor {
-    Amd,
-    Nvidia,
-    Intel,
-}
 
 #[derive(Debug, Clone)]
 struct SysfsGpuDevice {
@@ -39,7 +28,6 @@ enum GpuBackend {
 
 #[derive(Debug, Clone)]
 pub struct GpuDeviceMetrics {
-    pub vendor: GpuVendor,
     pub name: String,
     pub gpu_usage: f32,
     pub vram_total: u64,
@@ -54,10 +42,6 @@ pub struct GpuDeviceMetrics {
     pub power_cap_watts: Option<f32>,
     pub fan_rpm: Option<u64>,
     pub fan_max_rpm: Option<u64>,
-    pub gpu_history: HistoryBuffer<f32>,
-    pub vram_history: HistoryBuffer<f32>,
-    pub temp_history: HistoryBuffer<f32>,
-    pub power_history: HistoryBuffer<f32>,
     backend: GpuBackend,
 }
 
@@ -163,7 +147,7 @@ impl GpuMetrics {
     }
 
     /// Sample the primary GPU every dashboard tick. Keep missing readings distinct
-    /// from zero utilization and leave the classic UI's polling policy unchanged.
+    /// from zero utilization.
     pub(crate) fn update_for_dashboard(&mut self) -> Option<f32> {
         #[cfg(target_os = "macos")]
         {
@@ -349,7 +333,6 @@ fn discover_macos_gpus() -> Vec<MacOsGpuDiscovery> {
 impl GpuDeviceMetrics {
     fn new_amd(discovery: SysfsGpuDiscovery) -> Self {
         Self {
-            vendor: GpuVendor::Amd,
             name: discovery.name,
             gpu_usage: 0.0,
             vram_total: 0,
@@ -364,10 +347,6 @@ impl GpuDeviceMetrics {
             power_cap_watts: None,
             fan_rpm: None,
             fan_max_rpm: None,
-            gpu_history: HistoryBuffer::new(HISTORY_SIZE),
-            vram_history: HistoryBuffer::new(HISTORY_SIZE),
-            temp_history: HistoryBuffer::new(HISTORY_SIZE),
-            power_history: HistoryBuffer::new(HISTORY_SIZE),
             backend: GpuBackend::Amd(SysfsGpuDevice {
                 card_path: discovery.card_path,
                 hwmon_path: discovery.hwmon_path,
@@ -377,7 +356,6 @@ impl GpuDeviceMetrics {
 
     fn new_intel(discovery: SysfsGpuDiscovery) -> Self {
         Self {
-            vendor: GpuVendor::Intel,
             name: discovery.name,
             gpu_usage: 0.0,
             vram_total: 0,
@@ -392,10 +370,6 @@ impl GpuDeviceMetrics {
             power_cap_watts: None,
             fan_rpm: None,
             fan_max_rpm: None,
-            gpu_history: HistoryBuffer::new(HISTORY_SIZE),
-            vram_history: HistoryBuffer::new(HISTORY_SIZE),
-            temp_history: HistoryBuffer::new(HISTORY_SIZE),
-            power_history: HistoryBuffer::new(HISTORY_SIZE),
             backend: GpuBackend::Intel(SysfsGpuDevice {
                 card_path: discovery.card_path,
                 hwmon_path: discovery.hwmon_path,
@@ -405,7 +379,6 @@ impl GpuDeviceMetrics {
 
     fn new_nvidia(name: String, device_index: u32) -> Self {
         Self {
-            vendor: GpuVendor::Nvidia,
             name,
             gpu_usage: 0.0,
             vram_total: 0,
@@ -420,10 +393,6 @@ impl GpuDeviceMetrics {
             power_cap_watts: None,
             fan_rpm: None,
             fan_max_rpm: None,
-            gpu_history: HistoryBuffer::new(HISTORY_SIZE),
-            vram_history: HistoryBuffer::new(HISTORY_SIZE),
-            temp_history: HistoryBuffer::new(HISTORY_SIZE),
-            power_history: HistoryBuffer::new(HISTORY_SIZE),
             backend: GpuBackend::Nvidia { device_index },
         }
     }
@@ -507,7 +476,6 @@ impl GpuDeviceMetrics {
     #[cfg(target_os = "macos")]
     fn new_macos(dev: MacOsGpuDiscovery) -> Self {
         Self {
-            vendor: GpuVendor::Amd,
             name: dev.name,
             gpu_usage: 0.0,
             vram_total: dev.vram_total,
@@ -522,10 +490,6 @@ impl GpuDeviceMetrics {
             power_cap_watts: None,
             fan_rpm: None,
             fan_max_rpm: None,
-            gpu_history: HistoryBuffer::new(HISTORY_SIZE),
-            vram_history: HistoryBuffer::new(HISTORY_SIZE),
-            temp_history: HistoryBuffer::new(HISTORY_SIZE),
-            power_history: HistoryBuffer::new(HISTORY_SIZE),
             backend: GpuBackend::MacOs,
         }
     }
@@ -640,20 +604,7 @@ impl GpuDeviceMetrics {
         self.update_histories();
     }
 
-    fn update_histories(&mut self) {
-        push_history(&mut self.gpu_history, self.gpu_usage);
-        push_history(&mut self.vram_history, self.vram_usage_percent);
-        if let Some(temp) = self.temperature_edge.or(self.temperature_junction) {
-            push_history(&mut self.temp_history, temp);
-        }
-        if let Some(power) = self.power_watts {
-            push_history(&mut self.power_history, power);
-        }
-    }
-}
-
-fn push_history(history: &mut HistoryBuffer<f32>, value: f32) {
-    history.push(value);
+    fn update_histories(&mut self) {}
 }
 
 fn read_sysfs_string(path: &Path) -> Option<String> {
@@ -790,17 +741,13 @@ fn find_hwmon_path(device_path: &Path) -> Option<PathBuf> {
         .map(|e| e.path())
 }
 
-pub fn format_vram(bytes: u64) -> String {
-    units::format_binary_bytes(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{discover_amd_gpus_in, discover_intel_gpus_in, format_vram};
+    use super::{discover_amd_gpus_in, discover_intel_gpus_in};
 
     #[test]
     fn amd_sysfs_fixture_discovers_gpu_and_hwmon() {
@@ -859,11 +806,6 @@ mod tests {
         assert_eq!(devices[0].name, "Intel GPU [8086:56A0]");
 
         let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn vram_uses_shared_binary_units() {
-        assert_eq!(format_vram(1024 * 1024 * 1024), "1.0 GiB");
     }
 
     fn temp_fixture_dir(name: &str) -> PathBuf {
