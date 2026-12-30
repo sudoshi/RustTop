@@ -57,7 +57,7 @@ Version `v0.4.0` introduces the resizable live dashboard with half-second pollin
 
 Release builds are produced by GitHub Actions from tags matching `v*`:
 
-- Linux x86_64 release binary.
+- Linux x86_64 release binary and a desktop archive with the launcher and icons.
 - Linux `.deb` package.
 - Windows x86_64 executable.
 - macOS universal `.app` zip for Intel and Apple Silicon.
@@ -102,7 +102,7 @@ sudo apt install ./rust-top_*.deb
 rust_top
 ```
 
-The `.deb` installs the desktop entry and icons, so RustTop should also appear in your application launcher.
+The `.deb` installs the desktop entry and icons. For a per-user install, extract `RustTop-linux-amd64.tar.gz` into `~/.local` and put `~/.local/bin` on your desktop session’s PATH. The standalone Linux executable includes the window icon. Desktop launchers use the icon theme files supplied with the archive and Debian package.
 
 ### macOS
 
@@ -386,6 +386,10 @@ The intended boundary is simple: `metrics/` collects and normalizes data, `ui/wi
 | Release artifact | Binary + `.deb` | Universal app zip | `.exe` |
 
 See `docs/platform-support.md`, `docs/platform-capability-matrix.md`, and `docs/gpu-support-matrix.md` for deeper detail.
+
+## Application icons
+
+The macOS bundle uses the 1× and 2× sizes of `assets/icons/rt-icon-tahoe.png`. Windows embeds ten sizes from 16 through 256 pixels in the executable. Linux uses the matching SVG and PNGs up to 512 pixels. Run `scripts/build-icons.sh` with ImageMagick 7 after replacing the PNG master and update the scalable SVG alongside it. The release workflow checks the embedded and installed icons before packaging.
 
 ## Release Process
 

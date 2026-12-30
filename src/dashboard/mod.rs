@@ -1227,6 +1227,8 @@ pub fn run(runtime: &RuntimeOptions, cli: &Cli) -> iced::Result {
         .antialiasing(true)
         .window(window::Settings {
             size,
+            #[cfg(target_os = "linux")]
+            platform_specific: crate::platform_specific_window_settings(),
             resizable: true,
             min_size: Some(MINI),
             transparent: true,
