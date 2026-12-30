@@ -20,7 +20,7 @@ env:
 
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Sets the glibc baseline; keep in step with depends in Cargo.toml
     strategy:
       matrix:
         target: [x86_64-unknown-linux-gnu]
@@ -45,7 +45,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ubuntu-24.04-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
@@ -61,6 +61,15 @@ jobs:
           mkdir -p dist
           cp target/${{ matrix.target }}/release/rust_top dist/rust_top-linux-amd64
           cp target/${{ matrix.target }}/debian/*.deb dist/
+
+      - name: Verify the binary runs on the glibc version the package declares
+        run: |
+          required="$(objdump -T dist/rust_top-linux-amd64 | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1 | sed 's/GLIBC_//')"
+          declared="$(dpkg-deb -f dist/*.deb Depends | sed -nE 's/.*libc6 \(>= ([0-9.]+)\).*/\1/p')"
+          echo "glibc required: $required, declared: $declared"
+          test -n "$required" && test -n "$declared"
+          dpkg --compare-versions "$required" le "$declared"
+          ./dist/rust_top-linux-amd64 --version
 
       - name: Verify installed icons and package a portable desktop launcher
         run: |
