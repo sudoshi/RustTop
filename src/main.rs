@@ -16,6 +16,15 @@ use metrics::SystemMetrics;
 
 fn main() -> iced::Result {
     let cli = Cli::parse();
+    if cli.replay.is_some() {
+        // Archive launch must never inherit a configured API server or alerts.
+        let runtime = RuntimeOptions::from_config_and_cli(
+            RustTopConfig::default(),
+            &cli,
+            Some(RustTopConfig::resolve_path(cli.config.as_deref())),
+        );
+        return dashboard::run(&runtime, &cli);
+    }
     let one_shot_mode = cli.export_json.is_some()
         || cli.export_csv.is_some()
         || cli.record_history

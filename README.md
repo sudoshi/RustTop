@@ -53,9 +53,11 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 | `[` and `]` | Jump between events. CPU and RAM markers open **What changed?** |
 | `↑` and `↓` | Select a process in the event drawer. Press `Esc` to close the drawer and keep the timeline position. |
 | `X` | Preview an event report from the CPU or RAM drawer. |
-| `L` | Return to live readings. |
+| `O` | Open Recordings. Press `S` there to save the current buffer, or choose a file and press `Enter` to open it. |
+| `B` then `D` | Mark a reading as A, move to another time and compare it with A. |
+| `L` | Return to live readings. In an offline launch, jump to the last saved sample. |
 
-The recorder keeps samples in memory for the current session. It starts with a 15 minute window and keeps the full process list for 90 seconds. Older samples keep up to 64 processes, prioritizing the selected process and the busiest ones. Layout, window size, recorder duration, transparency and motion settings are saved beside the configuration file in `config.dashboard.json`.
+The recorder starts with a 15-minute window and keeps the full process list for 90 seconds. Older samples keep up to 64 processes, including the selected process and a mix of CPU, memory, disk and network leaders where measured. The buffer remains in memory until you explicitly save a copy. Layout, window size, recorder duration, transparency and motion settings are saved beside the configuration file in `config.dashboard.json`.
 
 ### Spike Detective in the 0.5.0 development build
 
@@ -74,6 +76,16 @@ CPU and RAM markers appear once per episode after two seconds at or above the co
 Open **What changed?** and choose **Export** or press **X**. Preview holds that event even when the recorder rolls forward. **N** toggles process names, hidden by default for every report. PIDs and process start times remain in the report. Review them before sharing. No command lines or environment variables are collected for the report.
 
 Press **Enter** or choose **Save JSON** to write a new file in `reports/` beside the configuration file. The saved filename appears in the drawer. Press **C** to copy the full path. **Esc** dismisses the preview. Reports use the `rusttop.event` format and schema version 1. They contain the marker time, effective threshold, baseline, metric and units, measured changes, and process churn. `marker_at` records the sampling date, time and UTC offset in RFC 3339 format. `onset_ms` and `marker_ms` measure elapsed milliseconds from the start of that sampling session. The filename uses the save time. A null baseline means that no earlier comparison was available.
+
+### Recordings and comparisons in 0.6.0
+
+Use **R → Files** or **O**. **S** saves the current buffer, including gaps and original event evidence, to a new `.rusttop` file in `recordings/` beside the configuration. Treat recordings as private. They include process names, PIDs, start times, disk mount points, device and interface names. To share just an event with names hidden, export a report instead.
+
+Select a recording with the arrow keys and press **Enter**. Opening a recording suspends collection and shows the recorded timeline. **L** restores the prior live buffer with a gap at the next reading. Process controls remain disabled until a fresh live reading arrives. You can also run `rust_top --replay path/to/file.rusttop` for an entirely offline session. Replay never sends alerts, starts the API or controls a process.
+
+To compare two times, click the timeline, choose **Mark A**, move to a second reading and choose **Compare**. Without a mark, comparison uses the preceding sample. Press **1–4** to rank by CPU, memory, disk or network. The table shows the largest absolute changes with their signs, matching both PID and known start time. CPU is a share of the whole machine. Disk and network use combined rates. Missing readings stay unavailable. “Partial” flags gaps, trimmed process lists or unavailable measurements. A mark expires when its sample leaves the buffer. An open comparison stays frozen.
+
+The `rusttop.recording` format uses gzip-compressed JSON Lines with a schema version 1 header followed by one line per sample. RustTop checks timestamps, ordering, bookmarks and the gzip checksum before switching sessions. The limits are 16,000 samples, 2.5 million process observations, 8 MiB per line and 512 MiB uncompressed. Select a shorter window if a recording exceeds them.
 
 ## Current Release
 

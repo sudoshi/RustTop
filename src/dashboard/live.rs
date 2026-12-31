@@ -12,7 +12,7 @@ use std::{
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 pub type Key = (u32, u64);
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Process {
     pub key: Key,
     pub name: Arc<str>,
@@ -22,7 +22,7 @@ pub struct Process {
     pub io: Option<[u64; 2]>,
     pub net: Option<[u64; 2]>,
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Gpu {
     pub name: String,
     pub busy: Option<f32>,
@@ -32,9 +32,10 @@ pub struct Gpu {
     pub clock: Option<u64>,
     pub vram: Option<(u64, u64)>,
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Sample {
     pub ms: u64,
+    pub gap_before: bool,
     pub time: String,
     pub recorded_at: Option<String>,
     pub cpu: f32,
@@ -51,7 +52,7 @@ pub struct Sample {
     pub compressed: Option<u64>,
     pub wired: Option<u64>,
     pub swap: [u64; 2],
-    pub pressure: Option<&'static str>,
+    pub pressure: Option<String>,
     pub network: [u64; 2],
     pub totals: [u64; 2],
     pub interfaces: Vec<(String, u64, u64)>,
@@ -292,6 +293,7 @@ impl Collector {
         interfaces.truncate(6);
         Sample {
             ms: now.duration_since(origin).as_millis() as u64,
+            gap_before: false,
             time: recorded.format("%H:%M:%S").to_string(),
             recorded_at: Some(recorded.to_rfc3339_opts(chrono::SecondsFormat::Millis, false)),
             cpu: self.sys.global_cpu_usage().clamp(0., 100.),
@@ -313,7 +315,7 @@ impl Collector {
             compressed: m.compressed_memory,
             wired: m.wired_memory,
             swap: [m.used_swap, m.total_swap],
-            pressure: m.pressure_level,
+            pressure: m.pressure_level.map(str::to_owned),
             network: [self.net.total_rx_rate, self.net.total_tx_rate],
             totals: [
                 self.net.interfaces.iter().map(|n| n.received_bytes).sum(),
@@ -331,14 +333,16 @@ impl Collector {
         }
     }
 }
-pub fn stream(period: Duration, gpu: bool) -> mpsc::Receiver<Arc<Sample>> {
+pub fn stream(period: Duration, gpu: bool, origin: Instant) -> mpsc::Receiver<Arc<Sample>> {
     let (mut tx, rx) = mpsc::channel(1);
     std::thread::spawn(move || {
         let mut c = Collector::new(gpu);
-        let origin = Instant::now();
-        let mut deadline = origin + period.min(Duration::from_millis(500));
+        let mut deadline = Instant::now() + period.min(Duration::from_millis(500));
         while !tx.is_closed() {
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            if tx.is_closed() {
+                break;
+            }
             let sample = Arc::new(c.collect(origin));
             if let Err(e) = tx.try_send(sample) {
                 if e.is_disconnected() {

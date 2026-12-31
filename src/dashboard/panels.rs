@@ -64,8 +64,12 @@ impl App {
                 );
             }
         } else {
-            let state = if self.paused {
+            let state = if self.replay.is_some() {
+                "Archive"
+            } else if self.paused {
                 "Paused"
+            } else if self.resume_after.is_some() {
+                "Resuming"
             } else if self.stale() {
                 "Stale"
             } else if v.probing {
@@ -81,7 +85,7 @@ impl App {
                 f,
                 202.,
                 32.,
-                format!("{state}  ·  {} ms", self.interval.as_millis()),
+                format!("{state}  ·  {} ms", (self.log.max_gap - 150) / 2),
                 13.,
                 MUT,
             );
@@ -108,7 +112,18 @@ impl App {
                 if self.floating { "Window" } else { "Float" },
                 self.floating,
             );
-            if v.probing {
+            if let Some(replay) = &self.replay {
+                button(
+                    f,
+                    now_button(),
+                    if replay.live.is_some() {
+                        "Exit replay  ·  L"
+                    } else {
+                        "Read-only"
+                    },
+                    true,
+                );
+            } else if v.probing {
                 button(
                     f,
                     now_button(),
@@ -122,6 +137,8 @@ impl App {
             } else {
                 let (time, dot, color) = if self.paused {
                     ("Stopped", OR, MUT)
+                } else if self.resume_after.is_some() {
+                    ("Waiting", OR, MUT)
                 } else if self.stale() {
                     ("Stale", OR, MUT)
                 } else {
@@ -139,8 +156,8 @@ impl App {
                         _ => ("Recording", RED, MUT),
                     }
                 };
-                f.fill(&Path::circle(p(823., 32.), 3.5), c(dot, 1.));
-                label(f, 834., 32., time, 13., color);
+                f.fill(&Path::circle(p(827., 32.), 3.5), c(dot, 1.));
+                label(f, 840., 32., time, 13., color);
             }
             for (idx, (x, w, name)) in [
                 (
@@ -148,6 +165,8 @@ impl App {
                     112.,
                     if self.edit {
                         "Reset"
+                    } else if self.replay.is_some() {
+                        "Files"
                     } else if self.paused {
                         "Resume"
                     } else {
@@ -168,7 +187,7 @@ impl App {
                     c(if accent { CY } else { 0x242629 }, 1.),
                 );
                 let a = x + w / 2. - if idx == 2 { 24. } else { 31. };
-                if idx == 0 && !self.edit && !self.paused {
+                if idx == 0 && !self.edit && !self.paused && self.replay.is_none() {
                     for dx in [1., 7.] {
                         f.fill_rectangle(p(a + dx, 27.), Size::new(2.4, 10.), c(col, 1.));
                     }
@@ -192,7 +211,9 @@ impl App {
                 center(
                     f,
                     x + w / 2.
-                        + if idx == 2 || (!self.edit && (idx == 1 || !self.paused)) {
+                        + if idx == 2
+                            || (!self.edit && (idx == 1 || (!self.paused && self.replay.is_none())))
+                        {
                             11.
                         } else {
                             0.
@@ -221,7 +242,7 @@ impl App {
                 format!(
                     "{}   {}",
                     if self.log.get(v.at).archived {
-                        "Top CPU"
+                        "Partial"
                     } else {
                         "Replay"
                     },
@@ -365,7 +386,9 @@ impl App {
             f,
             55.,
             27.,
-            if self.hold.is_some() {
+            if self.replay.is_some() {
+                "Archive"
+            } else if self.hold.is_some() {
                 "Replay"
             } else {
                 "RustTop"
@@ -374,7 +397,17 @@ impl App {
         button(
             f,
             r(153., 11., 84., 32.),
-            if self.paused { "Resume" } else { "Pause" },
+            if let Some(replay) = &self.replay {
+                if replay.live.is_some() {
+                    "Exit"
+                } else {
+                    "Latest"
+                }
+            } else if self.paused {
+                "Resume"
+            } else {
+                "Pause"
+            },
             self.paused,
         );
         button(

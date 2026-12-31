@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use sysinfo::{DiskRefreshKind, Disks};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DiskInfo {
     pub mount_point: String,
     pub total_space: u64,

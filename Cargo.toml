@@ -1,6 +1,6 @@
 [package]
 name = "rust_top"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 description = "A beautiful, cross-platform system monitor built in Rust"
 license = "MIT"
@@ -20,13 +20,14 @@ iced_winit = { version = "0.13", features = ["wayland"] }
 image = { version = "0.24.9", default-features = false, features = ["png"] }
 
 # Configuration
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+flate2 = "1"
 toml = "0.8"
 tempfile = "3"
 
 # System metrics - cross-platform (Linux, macOS, Windows)
-sysinfo = "0.35"
+sysinfo = { version = "0.35", features = ["serde"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

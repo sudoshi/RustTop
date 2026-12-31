@@ -19,6 +19,10 @@ pub struct Cli {
     #[arg(long, hide = true)]
     pub dashboard: bool,
 
+    /// Open a saved recording offline, without live sampling or process actions.
+    #[arg(long, value_name="FILE", conflicts_with_all=["api", "export_json", "export_csv", "record_history", "incident_bundle"])]
+    pub replay: Option<PathBuf>,
+
     /// Open the dashboard in Mini mode.
     #[arg(long)]
     pub mini: bool,

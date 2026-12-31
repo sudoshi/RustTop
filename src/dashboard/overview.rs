@@ -13,6 +13,7 @@ struct Extrema {
 
 struct Bucket {
     first: u64,
+    gap_before: bool,
     last: u64,
     metrics: [Option<Extrema>; 3],
 }
@@ -21,6 +22,7 @@ impl Bucket {
     fn new(s: &Sample) -> Self {
         Self {
             first: s.ms,
+            gap_before: s.gap_before,
             last: s.ms,
             metrics: std::array::from_fn(|i| {
                 let value = s.metric(i).filter(|v| v.is_finite())?;
@@ -61,7 +63,9 @@ pub(super) struct Overview {
 impl Overview {
     fn append(&mut self, sample: &Sample, max_gap: u64) {
         if let Some(last) = self.buckets.back_mut() {
-            if sample.ms / self.width == last.first / self.width && sample.ms - last.last <= max_gap
+            if !sample.gap_before
+                && sample.ms / self.width == last.first / self.width
+                && sample.ms - last.last <= max_gap
             {
                 last.add(sample);
                 return;
@@ -118,7 +122,7 @@ impl Overview {
             plot(
                 a.0,
                 a.1,
-                previous.is_some_and(|t: u64| b.first - t <= max_gap),
+                !b.gap_before && previous.is_some_and(|t: u64| b.first - t <= max_gap),
             );
             if a.0 != z.0 {
                 plot(z.0, z.1, true);

@@ -404,13 +404,37 @@ mod spikes {
     }
 
     #[test]
+    fn compaction_keeps_a_mix_of_measured_leaders_and_selected_process() {
+        let mut h = History::new(500);
+        let mut s = sample(0, 12.);
+        s.tasks = (1..=120).map(|id| task(id, id as f32, 0)).collect();
+        s.tasks[0].memory = 1 << 30;
+        s.tasks[1].io = Some([200_000, 0]);
+        s.tasks[2].net = Some([0, 400_000]);
+        h.push(Arc::new(s), None);
+        h.push(Arc::new(sample(91_000, 12.)), Some((4, 1)));
+        let archived = h.get(0);
+        assert!(archived.archived);
+        assert_eq!(archived.tasks.len(), 64);
+        for pid in [1, 2, 3, 4, 120] {
+            assert!(archived.find((pid, 1)).is_some());
+        }
+    }
+
+    #[test]
     fn archive_retains_top_five_and_distinguishes_reused_pid() {
         let mut h = History::new(500);
         for ms in (0..=95_000).step_by(500) {
             let high = (1000..=3000).contains(&ms);
             let mut s = sample(ms, if high { 94. } else { 21. });
             s.tasks = (1..=100)
-                .map(|id| task(id, id as f32, if high { 1000 - id as u64 } else { 0 }))
+                .map(|id| {
+                    task(
+                        id,
+                        id as f32,
+                        id as u64 * 10_000 + if high { 1000 - id as u64 } else { 0 },
+                    )
+                })
                 .collect();
             if high {
                 s.tasks[0].key.1 = 2;
@@ -419,9 +443,13 @@ mod spikes {
         }
         assert!(h.get(3000).archived);
         assert!(h.get(3000).find((2, 1)).is_none());
-        let e = &h.evidence[&(3000, 1)];
+        let dir = tempfile::tempdir().unwrap();
+        let path = archive::Recording::capture(&h).save(dir.path()).unwrap();
+        let reloaded = archive::Recording::load(&path).unwrap().into_history();
+        let e = &reloaded.evidence[&(3000, 1)];
         assert_eq!((e.started, e.exited), (1, 1));
-        assert_eq!(e.newcomer.as_ref().unwrap().1, 999.);
+        // A newcomer has an absolute reading, not a change from the old PID.
+        assert_eq!(e.newcomer.as_ref().unwrap().1, 10_999.);
         assert_eq!(e.rows.len(), 5);
         assert_eq!(e.rows[0].key, (2, 1));
         assert_eq!(e.rows[4].delta, 994.);
@@ -527,6 +555,109 @@ mod spikes {
         let _ = a.update(key("?"));
         let _ = a.update(key("e"));
         assert!(a.edit && a.tool.is_none());
+    }
+
+    #[test]
+    fn replay_is_offline_until_explicit_exit_and_a_fresh_live_reading() {
+        let key = |s: &'static str| Msg::Key(keyboard::Key::Character(s.into()));
+        let mut a = app();
+        let _ = a.update(Msg::Reading(spike(100, false)));
+        a.select(Some((10, 1)));
+        a.request_end();
+        assert_eq!(a.ending.stage, end::Stage::Confirm);
+        let mut h = History::new(500);
+        for ms in (0..=15000).step_by(500) {
+            h.push(spike(ms, ms >= 1000), None);
+        }
+        assert!(h.active[0]);
+        let recording = archive::Recording::capture(&h);
+        let path = std::path::Path::new("sample.rusttop");
+        a.enter_archive(path, recording.clone(), false);
+        assert!(iced::advanced::subscription::into_recipes(a.sampling()).is_empty());
+        assert!(a.recorder && a.selected.is_none());
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        assert_eq!(a.log.active, [false; 2]);
+        a.select(Some((10, 1)));
+        for msg in [
+            key("k"),
+            Msg::Key(keyboard::Key::Named(Named::Delete)),
+            Msg::Key(keyboard::Key::Named(Named::Space)),
+            Msg::Reading(spike(16000, true)),
+        ] {
+            let _ = a.update(msg);
+            assert!(a.end_target().is_none());
+            assert_eq!(a.ending.stage, end::Stage::Idle);
+        }
+        assert_eq!(a.log.last(), 15000);
+        let _ = a.update(key("["));
+        assert!(a.drawer().is_some());
+        a.enter_archive(path, recording.clone(), false);
+        let _ = a.update(key("l"));
+        assert!(a.replay.is_none() && a.selected.is_none() && !a.recorder);
+        assert_eq!(a.log.last(), 100);
+        a.select(Some((10, 1)));
+        let _ = a.update(Msg::Reading(spike(100, false)));
+        assert!(a.end_target().is_none());
+        let ms = a.resume_after.unwrap().max(500);
+        let _ = a.update(Msg::Reading(spike(ms, false)));
+        assert!(a.log.get(ms).gap_before);
+        assert_eq!(a.end_target(), Some((10, 1)));
+
+        a.enter_archive(path, recording, true);
+        let _ = a.update(key("["));
+        let _ = a.update(key("l"));
+        assert!(a.replay.is_some() && a.hold.is_none() && a.end_target().is_none());
+        assert!(iced::advanced::subscription::into_recipes(a.sampling()).is_empty());
+        assert!(Cli::try_parse_from(["rust_top", "--replay", "sample.rusttop", "--api"]).is_err());
+    }
+
+    #[test]
+    fn comparison_uses_selected_samples_and_expires_with_the_window() {
+        let key = |s: &'static str| Msg::Key(keyboard::Key::Character(s.into()));
+        let mut a = app();
+        for ms in [0, 500, 1000] {
+            let _ = a.update(Msg::Reading(spike(ms, ms > 0)));
+        }
+        a.seek(0);
+        let _ = a.update(key("b"));
+        a.seek(1000);
+        let _ = a.update(key("d"));
+        let _ = a.update(key("2"));
+        let Some(tools::Tool::Compare(pair)) = &a.tool else {
+            panic!()
+        };
+        assert_eq!((pair.a.ms, pair.b.ms), (0, 1000));
+        assert_eq!(pair.rows, vec![((11, 1), 1000., 4000.)]);
+        let _ = a.update(Msg::Reading(spike(910000, false)));
+        assert!(a.anchor.is_none());
+        let Some(tools::Tool::Compare(pair)) = &a.tool else {
+            panic!()
+        };
+        assert_eq!((pair.a.ms, pair.b.ms), (0, 1000));
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
+        assert!(a.tool.is_none());
+        let _ = a.update(key("d"));
+        assert!(a.end_target().is_none());
+    }
+
+    #[test]
+    fn dismissed_or_failed_open_cannot_replace_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.path = Some(dir.path().join("example.dashboard.json"));
+        let _ = a.update(Msg::Reading(spike(0, false)));
+        let recording = archive::Recording::capture(&a.log);
+        let path = recording.save(&a.data_dir("recordings")).unwrap();
+        a.library_open();
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Enter)));
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
+        a.library_open();
+        a.file_done(Ok(library::Completed::Opened(path, Arc::new(recording))));
+        assert!(a.replay.is_none());
+        a.file_done(Err("bad data".into()));
+        assert!(matches!(a.tool, Some(tools::Tool::Library)) && a.replay.is_none());
+        let _ = a.update(Msg::Reading(spike(500, false)));
+        assert_eq!(a.log.last(), 500);
     }
 
     #[test]

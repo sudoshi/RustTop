@@ -1,4 +1,5 @@
 //! Live, resizable dashboard and its window and input state.
+mod archive;
 mod panels;
 use crate::config::{Cli, RuntimeOptions};
 use crate::metrics::units::{format_binary_bytes as bytes, format_binary_rate as rate};
@@ -19,11 +20,13 @@ use std::{path::PathBuf, sync::Arc};
 #[cfg(test)]
 mod benchmark;
 mod charts;
+mod compare;
 mod drawer;
 mod end;
 mod evidence;
 mod history;
 mod inspect;
+mod library;
 mod live;
 mod overview;
 mod report;
@@ -203,6 +206,7 @@ enum Drag {
 #[derive(Debug, Clone)]
 enum Msg {
     Reading(Arc<Sample>),
+    FileDone(Result<library::Completed, String>),
     Resize(Size),
     Wheel(Point, i32),
     Check,
@@ -270,6 +274,12 @@ struct App {
     paused: bool,
     edit: bool,
     log: History,
+    library: library::Library,
+    replay: Option<library::Replay>,
+    anchor: Option<u64>,
+    gpu_enabled: bool,
+    origin: Instant,
+    resume_after: Option<u64>,
     hold: Option<(u64, u64)>,
     marker: Option<(u64, usize)>,
     suppress_hover: bool,
@@ -320,6 +330,12 @@ impl App {
             paused: false,
             edit: false,
             log,
+            library: Default::default(),
+            replay: None,
+            anchor: None,
+            gpu_enabled: runtime.gpu_allowed,
+            origin: Instant::now(),
+            resume_after: None,
             hold: None,
             marker: None,
             suppress_hover: false,
@@ -363,7 +379,7 @@ impl App {
         }
     }
     fn save(&mut self) {
-        if self.dirty.take().is_none() {
+        if self.dirty.take().is_none() || self.replay.is_some() {
             return;
         }
         if let Some(path) = &self.path {
@@ -625,7 +641,8 @@ impl App {
     }
 
     fn stale(&self) -> bool {
-        !self.paused
+        self.replay.is_none()
+            && !self.paused
             && self.received.elapsed() > self.interval.saturating_mul(3).max(Duration::from_secs(3))
     }
     fn rows_at(&self, at: u64) -> Vec<usize> {
@@ -655,8 +672,19 @@ impl App {
         });
         rows
     }
+    fn sampling(&self) -> Subscription<Msg> {
+        use iced::futures::{stream, StreamExt};
+        if self.replay.is_some() {
+            return Subscription::none();
+        }
+        let (interval, gpu, origin) = (self.interval, self.gpu_enabled, self.origin);
+        // Construct the collector only when iced starts a new subscription.
+        let input = stream::once(async move { live::stream(interval, gpu, origin) }).flatten();
+        Subscription::run_with_id(("samples", interval, gpu, origin), input).map(Msg::Reading)
+    }
     fn subscription(&self) -> Subscription<Msg> {
         Subscription::batch([
+            self.sampling(),
             iced::time::every(Duration::from_secs(1)).map(|_| Msg::Check),
             window::resize_events().map(|(_, size)| Msg::Resize(size)),
             if self.tween.is_some() {
@@ -696,13 +724,24 @@ impl App {
                     self.save();
                 }
             }
+            Msg::FileDone(result) => self.file_done(result),
             Msg::Reading(sample) => {
+                if self.replay.is_some()
+                    || self.resume_after.is_some_and(|ms| sample.ms < ms)
+                    || self.log.data.back().is_some_and(|s| s.ms >= sample.ms)
+                {
+                    return Task::none();
+                }
                 self.received = Instant::now();
                 if !self.paused {
                     if !self.log.data.is_empty() && self.motion && self.hold.is_none() {
                         self.tween = Some(Instant::now());
                     }
                     self.log.push(sample, self.selected);
+                    self.resume_after = None;
+                    if self.anchor.is_some_and(|p| p < self.log.first()) {
+                        self.anchor = None;
+                    }
                     if self.hold.is_some_and(|v| v.0 < self.log.first()) {
                         self.seek(self.log.first());
                     }
@@ -832,6 +871,13 @@ impl App {
                     });
                 }
             }
+            Msg::Pause if self.replay.is_some() => {
+                if self.mini {
+                    self.exit_archive()
+                } else {
+                    self.library_open()
+                }
+            }
             Msg::Pause => {
                 self.paused = !self.paused;
                 self.log.interrupt();
@@ -875,7 +921,7 @@ impl App {
                         return self.update(Msg::Float);
                     }
                     if now_button().contains(q) {
-                        self.return_live();
+                        self.exit_archive();
                     } else if q.x <= 165. && self.floating {
                         return window::get_latest().and_then(window::drag);
                     } else if q.x > 1204. {
@@ -1030,7 +1076,9 @@ impl App {
                         s.pop();
                     }
                 }
-                keyboard::Key::Named(keyboard::key::Named::Space) if self.filter.is_none() => {
+                keyboard::Key::Named(keyboard::key::Named::Space)
+                    if self.filter.is_none() && self.replay.is_none() =>
+                {
                     return self.update(Msg::Pause)
                 }
                 keyboard::Key::Character(s) => {
@@ -1043,7 +1091,10 @@ impl App {
                         match s {
                             "r" if !self.mini => return self.update(Msg::Recorder),
                             "f" => return self.update(Msg::Float),
-                            "l" => self.return_live(),
+                            "l" => self.exit_archive(),
+                            "o" if !self.mini && !self.edit => self.library_open(),
+                            "b" if !self.mini && !self.edit => self.mark_time(),
+                            "d" if !self.mini && !self.edit => self.compare_time(),
                             "t" => self.translucent = !self.translucent,
                             "a" => {
                                 self.motion = !self.motion;
@@ -1330,10 +1381,15 @@ fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
 }
 
 pub fn run(runtime: &RuntimeOptions, cli: &Cli) -> iced::Result {
-    let app = App::new(runtime, cli);
+    let mut app = App::new(runtime, cli);
+    if let Some(path) = &cli.replay {
+        let recording = archive::Recording::load(path).unwrap_or_else(|err| {
+            eprintln!("Could not open recording {}: {err}", path.display());
+            std::process::exit(1)
+        });
+        app.enter_archive(path, recording, true);
+    }
     let size = app.viewport;
-    let interval = app.interval;
-    let gpu = runtime.gpu_allowed;
     iced::application("RustTop", App::update, App::view)
         .subscription(App::subscription)
         .theme(|_| Theme::Dark)
@@ -1356,5 +1412,5 @@ pub fn run(runtime: &RuntimeOptions, cli: &Cli) -> iced::Result {
             .ok(),
             ..Default::default()
         })
-        .run_with(move || (app, Task::run(live::stream(interval, gpu), Msg::Reading)))
+        .run_with(move || (app, Task::none()))
 }

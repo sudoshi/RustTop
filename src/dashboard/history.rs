@@ -32,7 +32,7 @@ pub struct History {
     pub(super) cleared: Option<u64>,
     tracker: LoadTracker,
     continuous_from: Option<u64>,
-    glow: VecDeque<[bool; 3]>,
+    pub(super) glow: VecDeque<[bool; 3]>,
     onset: [Option<u64>; 3],
     fired: [bool; 3],
     compacted: usize,
@@ -97,12 +97,15 @@ impl History {
         self.onset = [None; 3];
         self.fired = [false; 3];
     }
-    pub fn push(&mut self, s: Arc<Sample>, selected: Option<Key>) {
+    pub fn push(&mut self, mut s: Arc<Sample>, selected: Option<Key>) {
         if !self.data.is_empty() && s.ms <= self.last() {
             return;
         }
-        if s.ms - self.last() > self.max_gap {
+        if s.gap_before || s.ms - self.last() > self.max_gap {
             self.interrupt();
+        }
+        if self.continuous_from.is_none() && !self.data.is_empty() {
+            Arc::make_mut(&mut s).gap_before = true;
         }
         let from = *self.continuous_from.get_or_insert(s.ms);
         let loads = self
@@ -155,17 +158,7 @@ impl History {
         let boundary = self.last().saturating_sub(90_000);
         while self.compacted < self.data.len() && self.data[self.compacted].ms < boundary {
             let sample = Arc::make_mut(&mut self.data[self.compacted]);
-            if sample.tasks.len() > 64 {
-                sample.tasks.select_nth_unstable_by(64, |a, b| {
-                    (Some(b.key) == selected)
-                        .cmp(&(Some(a.key) == selected))
-                        .then(b.cpu.total_cmp(&a.cpu))
-                });
-                sample.tasks.truncate(64);
-                sample.tasks.shrink_to_fit();
-                sample.tasks.sort_unstable_by_key(|p| p.key);
-                sample.archived = true;
-            }
+            compact(sample, selected);
             self.compacted += 1;
         }
     }
@@ -179,17 +172,19 @@ impl History {
     pub fn mean(&self, at: u64, id: usize, span: u64) -> Option<f32> {
         let start = at.checked_sub(span)?;
         let mut prev = at;
+        let mut gap = false;
         let mut sum = 0.;
         let mut total = 0;
         for s in self.range(at, span + self.max_gap).rev() {
             let elapsed = prev - s.ms.max(start);
-            if let Some(v) = s.metric(id).filter(|_| elapsed <= self.max_gap) {
+            if let Some(v) = s.metric(id).filter(|_| !gap && elapsed <= self.max_gap) {
                 sum += v * elapsed as f32;
                 total += elapsed;
             }
             if s.ms <= start {
                 break;
             }
+            gap = s.gap_before;
             prev = s.ms;
         }
         if total == 0 || total < span * 95 / 100 {
@@ -217,6 +212,50 @@ impl History {
         }
         Some((disk.available_space as f64 / loss as f64 / 288.).ceil() as u64)
     }
+}
+
+/// Keep the selection and leaders from each measured resource. Empty ranks and
+/// overlaps go back to CPU. Restore key order for binary search and evidence.
+fn compact(sample: &mut Sample, selected: Option<Key>) {
+    const KEEP: usize = 64;
+    if sample.tasks.len() <= KEEP {
+        return;
+    }
+    let tasks = &sample.tasks;
+    let mut take = vec![false; tasks.len()];
+    let mut remaining = KEEP;
+    if let Some(i) = selected.and_then(|key| tasks.binary_search_by_key(&key, |p| p.key).ok()) {
+        take[i] = true;
+        remaining -= 1;
+    }
+    let mut indices: Vec<_> = (0..tasks.len()).filter(|&i| !take[i]).collect();
+    let rate = |pair: Option<[u64; 2]>| pair.map_or(0, |v| v[0].saturating_add(v[1]));
+    for metric in [1, 2, 3, 0] {
+        let score = |i: usize| {
+            let p = &tasks[i];
+            match metric {
+                1 => p.memory,
+                2 => rate(p.io),
+                3 => rate(p.net),
+                _ => u64::from(p.cpu.max(0.).to_bits()),
+            }
+        };
+        let n = if metric == 0 { remaining } else { KEEP / 4 };
+        if n < indices.len() {
+            indices.select_nth_unstable_by(n, |&i, &j| score(j).cmp(&score(i)).then(i.cmp(&j)));
+        }
+        for &i in indices.iter().take(n) {
+            if metric == 0 || score(i) > 0 {
+                take[i] = true;
+                remaining -= 1;
+            }
+        }
+        indices.retain(|&i| !take[i]);
+    }
+    let mut keep = take.into_iter();
+    sample.tasks.retain(|_| keep.next().unwrap_or(false));
+    sample.tasks.shrink_to_fit();
+    sample.archived = true;
 }
 
 #[cfg(test)]

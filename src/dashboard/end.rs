@@ -66,7 +66,9 @@ impl App {
     /// The bar must be on screen before a key press or click can act on it.
     pub(super) fn end_target(&self) -> Option<Key> {
         self.selected.filter(|_| {
-            self.tool.is_none()
+            self.replay.is_none()
+                && self.resume_after.is_none()
+                && self.tool.is_none()
                 && !self.mini
                 && !self.edit
                 && self.detail.is_none()

@@ -39,7 +39,7 @@ impl App {
                 };
                 let x = b.x + b.width * (1. - (end - s.ms) as f32 / span as f32);
                 let y = b.y + b.height * (1. - value.clamp(0., 100.) / 100.);
-                if prev.is_some_and(|t| s.ms - t <= self.log.max_gap) {
+                if !s.gap_before && prev.is_some_and(|t| s.ms - t <= self.log.max_gap) {
                     path.line_to(p(x, y))
                 } else {
                     path.move_to(p(x, y))
@@ -121,7 +121,7 @@ impl App {
             return Load::between(current, current, 1.);
         };
         let previous = self.log.get(self.log.step(v.at, false));
-        if v.at - previous.ms > self.log.max_gap {
+        if self.log.get(v.at).gap_before || v.at - previous.ms > self.log.max_gap {
             return Load::between(current, current, 1.);
         }
         let before = read(previous).unwrap_or(current);
@@ -213,7 +213,7 @@ impl App {
                         _ => temperature(s.cpu_temp),
                     },
                     1 => {
-                        if s.pressure.is_some_and(|v| v != "normal") {
+                        if s.pressure.as_deref().is_some_and(|v| v != "normal") {
                             "Memory pressure".into()
                         } else if s.ram > 78.
                             && self
@@ -595,6 +595,7 @@ impl App {
                 .unwrap_or("Logical processor usage".into()),
             1 => s
                 .pressure
+                .as_deref()
                 .map(|p| format!("Memory pressure   ·   {p}"))
                 .unwrap_or("Memory breakdown".into()),
             2 => "Graphics processor".into(),
@@ -619,7 +620,7 @@ impl App {
                 .iter()
                 .filter_map(|p| p.net.map(|n| (&p.name, n)))
                 .collect();
-            tasks.sort_by_key(|v| std::cmp::Reverse(v.1[0] + v.1[1]));
+            tasks.sort_by_key(|v| std::cmp::Reverse(v.1[0].saturating_add(v.1[1])));
             let mut rows: Vec<_> = tasks
                 .iter()
                 .take(6)

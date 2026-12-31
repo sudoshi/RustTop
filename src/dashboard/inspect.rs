@@ -70,6 +70,15 @@ pub(super) fn now_button() -> Rect {
 fn range_button(i: usize) -> Rect {
     r(208. + i as f32 * 70., 798., 64., 28.)
 }
+fn files_button() -> Rect {
+    r(422., 798., 60., 28.)
+}
+fn mark_button() -> Rect {
+    r(488., 798., 72., 28.)
+}
+fn compare_button() -> Rect {
+    r(566., 798., 84., 28.)
+}
 fn previous() -> Rect {
     r(982., 798., 102., 28.)
 }
@@ -194,15 +203,24 @@ impl App {
             } else {
                 self.seek(ms);
             }
+        } else if files_button().contains(btn) {
+            self.library_open()
+        } else if mark_button().contains(btn) {
+            self.mark_time()
+        } else if compare_button().contains(btn) {
+            self.compare_time()
         } else if previous().contains(far) {
             self.event(false)
         } else if next().contains(far) {
             self.event(true)
         } else if live().contains(far) {
-            self.return_live()
-        } else if let Some(j) = (0..3).find(|&j| range_button(j).contains(btn)) {
+            self.exit_archive()
+        } else if let Some(j) =
+            (0..3).find(|&j| self.replay.is_none() && range_button(j).contains(btn))
+        {
             self.log.span = WINDOWS[j];
             self.log.trim();
+            self.anchor = self.anchor.filter(|at| *at >= self.log.first());
             if self.hold.is_some_and(|h| h.0 < self.log.first()) {
                 self.seek(self.log.first())
             }
@@ -258,24 +276,35 @@ impl App {
             c(0x191b1e, 1.),
         );
         title(f, 34., 812. + y, "Flight recorder");
-        for j in 0..3 {
-            let b = range_button(j);
-            button(
-                f,
-                r(b.x, b.y + y, b.width, b.height),
-                DURATION[j],
-                self.log.span == WINDOWS[j],
-            )
+        if let Some(replay) = &self.replay {
+            label(f, 202., 812. + y, charts::short(&replay.name, 24), 12., PU);
+        } else {
+            for j in 0..3 {
+                let b = range_button(j);
+                button(
+                    f,
+                    r(b.x, b.y + y, b.width, b.height),
+                    DURATION[j],
+                    self.log.span == WINDOWS[j],
+                )
+            }
+        }
+        for (b, caption, active) in [
+            (
+                files_button(),
+                "Files",
+                matches!(self.tool, Some(tools::Tool::Library)),
+            ),
+            (mark_button(), "Mark A", self.anchor.is_some()),
+            (compare_button(), "Compare", false),
+        ] {
+            button(f, r(b.x, b.y + y, b.width, b.height), caption, active);
         }
         let b = self.strip();
         let start = self.log.first();
         let span = (self.log.last() - start).max(1);
         let x = |at: u64| b.x + b.width * (at - start) as f32 / span as f32;
-        let mut msg = format!(
-            "{} events   ·   {}s recorded",
-            self.log.events.len(),
-            span / 1000
-        );
+        let mut msg = format!("{} events  ·  {}s", self.log.events.len(), span / 1000);
         let mut color = MUT;
         let mut described = false;
         for &(ms, i) in &self.log.events {
@@ -293,13 +322,13 @@ impl App {
                 described = true;
                 msg = if let Some(e) = self.log.evidence.get(&(ms, i)) {
                     format!(
-                        "{}  ·  {:.0}%  ·  {}",
+                        "{}  ·  {:.0}%  {}",
                         history::LABELS[i],
                         e.value,
                         if self.marker == Some((ms, i)) {
-                            "Esc closes"
+                            "Esc"
                         } else {
-                            "Click to inspect"
+                            "›"
                         }
                     )
                 } else {
@@ -308,16 +337,26 @@ impl App {
                 color = col;
             }
         }
-        label(f, 439., 812. + y, msg, 13., color);
+        if let Some(at) = self.anchor {
+            line(f, p(x(at), b.y), p(x(at), b.y + b.height), PU, 1., 2.);
+            if !described {
+                msg = format!("A  ·  {}", self.log.get(at).time);
+                color = PU;
+            }
+        }
+        label(
+            f,
+            661.,
+            812. + y,
+            charts::short(&msg, ((175. + extra) / 7.8) as usize),
+            12.,
+            color,
+        );
         end(
             f,
             961. + extra,
             812. + y,
-            format!(
-                "{}    −{:.1}s",
-                self.log.get(v.at).time,
-                (self.log.last() - v.at) as f32 / 1000.
-            ),
+            self.log.get(v.at).time.as_str(),
             13.,
             WH,
         );
@@ -326,7 +365,17 @@ impl App {
         button(
             f,
             shifted(live()),
-            if self.paused { "Latest" } else { "Live" },
+            if let Some(replay) = &self.replay {
+                if replay.live.is_some() {
+                    "Exit replay"
+                } else {
+                    "Latest"
+                }
+            } else if self.paused {
+                "Latest"
+            } else {
+                "Live"
+            },
             !v.probing,
         );
         let chart = r(b.x, b.y + 9., b.width, b.height - 10.);

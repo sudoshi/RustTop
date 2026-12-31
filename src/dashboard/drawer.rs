@@ -187,14 +187,6 @@ impl App {
         let left = b.x + PAD_X;
         let right = b.x + b.width - PAD_X;
 
-        // Subtle accent outline distinguishes the contextual drawer from the live process table.
-        f.stroke(
-            &shape(b, 10.),
-            Stroke::default()
-                .with_width(1.2)
-                .with_color(c(accent, 0.35)),
-        );
-
         // Header: kind badge, title, timestamp, and close button.
         let header_cy = b.y + HEADER_Y + 15.;
         let pill = r(left, b.y + HEADER_Y + 3., 88., 24.);
@@ -389,11 +381,7 @@ impl App {
                 let is_hovered = hover.is_some_and(|q| rr.contains(q));
 
                 if is_selected {
-                    f.fill(&shape(rr, 7.), c(CY, 0.20));
-                    f.stroke(
-                        &shape(rr, 7.),
-                        Stroke::default().with_width(1.1).with_color(c(CY, 0.55)),
-                    );
+                    f.fill(&shape(rr, 7.), c(CY, 0.19));
                     f.fill(
                         &shape(r(rr.x + 2., rr.y + 6., 3.5, rr.height - 12.), 2.),
                         c(CY, 1.),

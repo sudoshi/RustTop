@@ -4,6 +4,8 @@ use iced::keyboard::{key::Named, Key as K};
 
 pub(super) enum Tool {
     Help(Option<Box<Tool>>),
+    Library,
+    Compare(Box<compare::Pair>),
     Report(Box<report::Preview>),
 }
 
@@ -111,6 +113,22 @@ impl App {
             self.tool = None;
             return None;
         }
+        if matches!(self.tool, Some(Tool::Compare(_))) {
+            let metric = match (msg, key) {
+                (_, Some(K::Character(s @ ("1" | "2" | "3" | "4")))) => {
+                    Some((s.as_bytes()[0] - b'1') as usize)
+                }
+                (Msg::Down(q), _) => self.pair_metric(*q),
+                _ => None,
+            };
+            if let (Some(Tool::Compare(pair)), Some(metric)) = (&mut self.tool, metric) {
+                pair.rank(metric);
+            }
+            return Some(Task::none());
+        }
+        if matches!(self.tool, Some(Tool::Library)) {
+            return Some(self.library_input(msg));
+        }
         let dir = self.data_dir("reports");
         if let Some(Tool::Report(preview)) = &mut self.tool {
             if key == Some(K::Character("n")) || click(names_button(b)) {
@@ -140,6 +158,8 @@ impl App {
                         save_button(b).contains(q)
                     }
             }
+            Some(Tool::Library) => self.library_pointer(q),
+            Some(Tool::Compare(_)) => self.pair_metric(q).is_some(),
             _ => false,
         }
     }
@@ -147,6 +167,8 @@ impl App {
     pub(super) fn draw_tool(&self, f: &mut Frame, tool: &Tool) {
         match tool {
             Tool::Help(_) => self.draw_help(f),
+            Tool::Library => self.draw_library(f),
+            Tool::Compare(pair) => self.draw_pair(f, pair),
             Tool::Report(preview) => self.draw_drawer(f, &preview.visible(), None),
         }
     }
@@ -219,6 +241,8 @@ impl App {
                 "FLIGHT RECORDER",
                 &[
                     ("R", "Toggle recorder"),
+                    ("O / S", "Files / save in Files"),
+                    ("B / D", "Mark A / compare"),
                     ("Space", "Pause or resume"),
                     ("←  →", "Step one sample"),
                     ("[   ]", "Previous / next event"),
@@ -227,7 +251,7 @@ impl App {
                     ("N", "Toggle report names"),
                     ("Enter", "Save in preview"),
                     ("C", "Copy saved path"),
-                    ("L", "Latest readings"),
+                    ("L", "Latest or exit replay"),
                 ],
             ),
         ];
@@ -235,7 +259,7 @@ impl App {
             let x = b.x + 18. + (b.width - 16.) / 2. * i as f32;
             label(f, x, b.y + 72., heading, 12., if i == 0 { CY } else { PU });
             for (j, (key, action)) in items.iter().enumerate() {
-                let y = b.y + 106. + j as f32 * 34.;
+                let y = b.y + 99. + j as f32 * 29.;
                 f.fill(&shape(r(x, y - 12., 66., 24.), 5.), c(0x30343a, 1.));
                 center(f, x + 33., y, key, 12., WH);
                 label(f, x + 78., y, action, 13., WH);

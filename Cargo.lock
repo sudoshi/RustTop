@@ -3144,10 +3144,11 @@ dependencies = [
 
 [[package]]
 name = "rust_top"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "clap",
+ "flate2",
  "iced",
  "iced_tiny_skia",
  "iced_winit",
@@ -3627,6 +3628,7 @@ dependencies = [
  "ntapi",
  "objc2-core-foundation",
  "objc2-io-kit",
+ "serde",
  "windows 0.61.3",
 ]
 
