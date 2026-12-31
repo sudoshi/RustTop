@@ -2,9 +2,12 @@ use std::time::{Duration, Instant};
 
 use sysinfo::{DiskRefreshKind, Disks};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DiskInfo {
     pub mount_point: String,
+    /// Used only to omit read-only images from the live LAN capacity summary.
+    #[serde(skip)]
+    pub read_only: bool,
     pub total_space: u64,
     pub available_space: u64,
     pub used_space: u64,
@@ -71,6 +74,7 @@ impl DiskMetrics {
                 let used = total.saturating_sub(available);
                 let usage = d.usage();
                 Some(DiskInfo {
+                    read_only: d.is_read_only(),
                     mount_point,
                     total_space: total,
                     available_space: available,

@@ -8,7 +8,12 @@ impl App {
         text(f, 62., 32., "RustTop", 22., WH, H::Left, true);
         line(f, p(168., 22.), p(168., 42.), 0x434649, 1., 1.);
         if self.edit {
-            label(f, 185., 32., "Drag to swap or resize panels.", 14., WH);
+            let hint = match self.layout_focus {
+                Some(7) => "Arrow keys to resize  ·  Tab next",
+                Some(_) => "Arrow keys to move  ·  Tab next",
+                None => "Drag panels or press Tab",
+            };
+            label(f, 185., 32., hint, 14., WH);
             button(
                 f,
                 r(420. + self.extra(), 15., 140., 34.),
@@ -18,6 +23,19 @@ impl App {
                     "Opaque"
                 },
                 self.translucent,
+            );
+        } else if let Some((_, at)) = self
+            .copied
+            .as_ref()
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(2))
+        {
+            label(
+                f,
+                185.,
+                32.,
+                format!("Summary sent to clipboard  ·  {at}"),
+                13.,
+                WH,
             );
         } else if let Some(id) = v.focus {
             if let Some(task) = s.find(id) {
@@ -34,13 +52,20 @@ impl App {
                     185.,
                     43.,
                     format!(
-                        "{}   {:.1}% CPU   {}",
+                        "{}   {}   {}",
                         if self.selected.is_some() {
                             "Locked"
                         } else {
                             "Preview"
                         },
-                        task.cpu,
+                        if self.drawer().is_some() {
+                            format!(
+                                "{:.1}% of system CPU",
+                                task.cpu / s.threads.len().max(1) as f32
+                            )
+                        } else {
+                            format!("{:.1}% CPU", task.cpu)
+                        },
                         bytes(task.memory)
                     ),
                     12.,
@@ -57,8 +82,12 @@ impl App {
                 );
             }
         } else {
-            let state = if self.paused {
+            let state = if self.replay.is_some() {
+                "Archive"
+            } else if self.paused {
                 "Paused"
+            } else if self.resume_after.is_some() {
+                "Resuming"
             } else if self.stale() {
                 "Stale"
             } else if v.probing {
@@ -74,18 +103,33 @@ impl App {
                 f,
                 202.,
                 32.,
-                format!("{state}  ·  {} ms", self.interval.as_millis()),
+                format!("{state}  ·  {} ms", (self.log.max_gap - 150) / 2),
                 13.,
                 MUT,
             );
-            if let Some(&(ms, id)) = self.log.events.iter().rev().find(|e| e.0 <= v.at) {
-                if v.at - ms < 4000 {
-                    label(f, 370., 32., history::LABELS[id], 13., OR);
-                }
+            if let Some(&(_, id)) = self
+                .log
+                .events
+                .iter()
+                .rev()
+                .find(|e| e.0 <= v.at)
+                .filter(|e| v.at - e.0 < 4000)
+            {
+                label(f, 370., 32., history::LABELS[id], 13., OR);
+            } else if self.lan.running && self.replay.is_none() {
+                label(f, 370., 32., "LAN sharing on", 13., GN);
             }
         }
         f.with_save(|f| {
             f.translate(iced::Vector::new(self.extra(), 0.));
+            if !self.edit {
+                button(
+                    f,
+                    tools::help_button(),
+                    "?",
+                    matches!(self.tool, Some(tools::Tool::Help(_))),
+                );
+            }
             button(f, history_button(), "Recorder", self.recorder);
             button(
                 f,
@@ -93,7 +137,18 @@ impl App {
                 if self.floating { "Window" } else { "Float" },
                 self.floating,
             );
-            if v.probing {
+            if let Some(replay) = &self.replay {
+                button(
+                    f,
+                    now_button(),
+                    if replay.live.is_some() {
+                        "Exit replay  ·  L"
+                    } else {
+                        "Read-only"
+                    },
+                    true,
+                );
+            } else if v.probing {
                 button(
                     f,
                     now_button(),
@@ -105,18 +160,29 @@ impl App {
                     true,
                 );
             } else {
-                let time = if self.paused {
-                    "Stopped"
+                let (time, dot, color) = if self.paused {
+                    ("Stopped", OR, MUT)
+                } else if self.resume_after.is_some() {
+                    ("Waiting", OR, MUT)
                 } else if self.stale() {
-                    "Stale"
+                    ("Stale", OR, MUT)
                 } else {
-                    "Recording"
+                    match self.log.active {
+                        [true, true] => ("CPU + RAM alert", RED, RED),
+                        [true, false] => ("CPU alert", RED, RED),
+                        [false, true] => ("RAM alert", RED, RED),
+                        _ if self
+                            .log
+                            .cleared
+                            .is_some_and(|ms| v.at.saturating_sub(ms) < 4000) =>
+                        {
+                            ("Alert cleared", GN, GN)
+                        }
+                        _ => ("Recording", RED, MUT),
+                    }
                 };
-                f.fill(
-                    &Path::circle(p(827., 32.), 3.5),
-                    c(if self.paused { OR } else { RED }, 1.),
-                );
-                label(f, 840., 32., time, 13., MUT);
+                f.fill(&Path::circle(p(827., 32.), 3.5), c(dot, 1.));
+                label(f, 840., 32., time, 13., color);
             }
             for (idx, (x, w, name)) in [
                 (
@@ -124,6 +190,8 @@ impl App {
                     112.,
                     if self.edit {
                         "Reset"
+                    } else if self.replay.is_some() {
+                        "Files"
                     } else if self.paused {
                         "Resume"
                     } else {
@@ -144,7 +212,7 @@ impl App {
                     c(if accent { CY } else { 0x242629 }, 1.),
                 );
                 let a = x + w / 2. - if idx == 2 { 24. } else { 31. };
-                if idx == 0 && !self.edit && !self.paused {
+                if idx == 0 && !self.edit && !self.paused && self.replay.is_none() {
                     for dx in [1., 7.] {
                         f.fill_rectangle(p(a + dx, 27.), Size::new(2.4, 10.), c(col, 1.));
                     }
@@ -168,7 +236,9 @@ impl App {
                 center(
                     f,
                     x + w / 2.
-                        + if idx == 2 || (!self.edit && (idx == 1 || !self.paused)) {
+                        + if idx == 2
+                            || (!self.edit && (idx == 1 || (!self.paused && self.replay.is_none())))
+                        {
                             11.
                         } else {
                             0.
@@ -197,7 +267,7 @@ impl App {
                 format!(
                     "{}   {}",
                     if self.log.get(v.at).archived {
-                        "Top CPU"
+                        "Partial"
                     } else {
                         "Replay"
                     },
@@ -206,6 +276,11 @@ impl App {
                 12.5,
                 OR,
             );
+        }
+        if !v.probing {
+            if let Some(b) = self.inspector_button() {
+                button(f, b, "I   Inspect", false);
+            }
         }
         label(f, x + 106., cy, rows.len(), 12.5, MUT);
         let search = shape(field, 7.);
@@ -275,9 +350,9 @@ impl App {
 
         let page = self.page();
         let max = rows.len().saturating_sub(page);
-        let skip = self.offset.min(max);
+        let skip = self.row_start(&rows, v.at);
         if max > 0 {
-            let height = b.height - 92.;
+            let height = self.rows_height() - 2.;
             let len = (height * page as f32 / rows.len() as f32).max(20.);
             let y = ROW_TOP + (height - len) * skip as f32 / max as f32;
             f.fill(&shape(r(x + w - 7., y, 3., len), 1.5), c(MUT, 0.58));
@@ -294,7 +369,10 @@ impl App {
                 f.fill(
                     &shape(r(x + 7., y - ROW_H / 2., w - 14., ROW_H), 7.),
                     c(CY, 0.19),
-                )
+                );
+                if self.keyboard_row || settings::annotate() {
+                    f.fill(&shape(r(x + 9., y - 8., 3., 16.), 1.5), c(CY, 1.));
+                }
             } else if j % 4 == 0 && j > 0 {
                 line(f, p(x + 18., y - 12.), p(right, y - 12.), 0x2b2d30, 1., 1.);
             }
@@ -331,6 +409,7 @@ impl App {
                 MUT,
             );
         }
+        self.draw_end_bar(f, v.at);
     }
     pub(super) fn compact(&self, f: &mut Frame) {
         let v = self.snapshot(None);
@@ -340,7 +419,9 @@ impl App {
             f,
             55.,
             27.,
-            if self.hold.is_some() {
+            if self.replay.is_some() {
+                "Archive"
+            } else if self.hold.is_some() {
                 "Replay"
             } else {
                 "RustTop"
@@ -349,7 +430,17 @@ impl App {
         button(
             f,
             r(153., 11., 84., 32.),
-            if self.paused { "Resume" } else { "Pause" },
+            if let Some(replay) = &self.replay {
+                if replay.live.is_some() {
+                    "Exit"
+                } else {
+                    "Latest"
+                }
+            } else if self.paused {
+                "Resume"
+            } else {
+                "Pause"
+            },
             self.paused,
         );
         button(
@@ -399,7 +490,7 @@ impl App {
             ),
             (
                 format!("CPU   {}", temperature(s.cpu_temp)),
-                format!("GPU   {}", temperature(s.gpu.temp)),
+                format!("GPU   {}", temperature(self.log.gpu(s).temp)),
             ),
             (
                 task.map(|t| format!("Top CPU   {}", short(&t.name, 22)))

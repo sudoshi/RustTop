@@ -5,9 +5,12 @@
 #
 # Release options (all opt-in, via environment):
 #   RUSTTOP_APP_DIR=...        Output directory (defaults to the repository root)
+#   RUSTTOP_DIST_DIR=...       Disk image output directory (defaults to dist)
 #   RUSTTOP_UNIVERSAL=1        Build x86_64 + arm64 (needs both Rust targets)
 #   RUSTTOP_SIGN_IDENTITY=...  Developer ID Application fingerprint (overrides local .cer)
-#   RUSTTOP_PACKAGE_DMG=1      Create dist/RustTop-<version>-macos.dmg
+#                              Use - for a test app in target/adhoc and an -adhoc.dmg
+#   RUSTTOP_PACKAGE_DMG=1      Create a DMG in dist. Only a notarized image
+#                              uses the distribution filename without a suffix.
 #   RUSTTOP_NOTARIZE=1         Notarize and staple the app and any requested DMG
 #   RUSTTOP_NOTARY_PROFILE=... notarytool keychain profile; when unset, the asc
 #                              CLI and its stored API key are used
@@ -24,16 +27,44 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(grep '^version' "$REPO/Cargo.toml" | head -1 | sed 's/.*"\(.*\)"/\1/')"
 
-APP="${RUSTTOP_APP_DIR:-$REPO}/$APP_NAME.app"
-CONTENTS="$APP/Contents"
-MACOS_DIR="$CONTENTS/MacOS"
-RESOURCES="$CONTENTS/Resources"
-
 UNIVERSAL="${RUSTTOP_UNIVERSAL:-0}"
 SIGN_IDENTITY="${RUSTTOP_SIGN_IDENTITY:-}"
 PACKAGE_DMG="${RUSTTOP_PACKAGE_DMG:-0}"
+DIST_DIR="${RUSTTOP_DIST_DIR:-$REPO/dist}"
 NOTARIZE="${RUSTTOP_NOTARIZE:-0}"
 NOTARY_PROFILE="${RUSTTOP_NOTARY_PROFILE:-}"
+
+# Use an ad hoc signature only for local and CI installation checks.
+TIMESTAMP=--timestamp
+APP_DIR="${RUSTTOP_APP_DIR:-$REPO}"
+DMG_NAME="$APP_NAME-$VERSION-macos.dmg"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    if [[ "$NOTARIZE" == 1 ]]; then
+        echo "error: notarization requires a Developer ID identity" >&2
+        exit 1
+    fi
+    TIMESTAMP=--timestamp=none
+    APP_DIR="${RUSTTOP_APP_DIR:-$REPO/target/adhoc}"
+fi
+if [[ "$PACKAGE_DMG" == 1 && "$NOTARIZE" != 1 ]]; then
+    case "$SIGN_IDENTITY" in
+        -) suffix=adhoc ;;
+        "") suffix=unsigned ;;
+        *) suffix=unnotarized ;;
+    esac
+    APP_DIR="${RUSTTOP_APP_DIR:-$REPO/target/$suffix}"
+    DMG_NAME="$APP_NAME-$VERSION-macos-$suffix.dmg"
+    for output in "$DIST_DIR/$DMG_NAME" "$DIST_DIR/$DMG_NAME.sha256"; do
+        if [[ -e "$output" || -L "$output" ]]; then
+            echo "error: refusing to replace $output" >&2
+            exit 1
+        fi
+    done
+fi
+APP="$APP_DIR/$APP_NAME.app"
+CONTENTS="$APP/Contents"
+MACOS_DIR="$CONTENTS/MacOS"
+RESOURCES="$CONTENTS/Resources"
 
 if [[ "$NOTARIZE" == "1" && "$PACKAGE_DMG" == "1" && "$UNIVERSAL" != "1" ]]; then
     echo "error: release DMGs require RUSTTOP_UNIVERSAL=1" >&2
@@ -138,6 +169,11 @@ cat > "$CONTENTS/Info.plist" << PLIST
     <key>CFBundleIdentifier</key>
     <string>${BUNDLE_ID}</string>
 
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Find machines you choose to pair with RustTop and share read-only resource readings on your local network.</string>
+    <key>NSBonjourServices</key>
+    <array><string>_rusttop._tcp</string></array>
+
     <key>CFBundleName</key>
     <string>${APP_NAME}</string>
 
@@ -183,7 +219,7 @@ PLIST
 # ── 5. Optionally sign, notarize and package ──────────────────────────────────
 if [[ -n "$SIGN_IDENTITY" ]]; then
     echo "▶ Signing $APP_NAME.app..."
-    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+    codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$APP"
     codesign --verify --deep --strict --verbose=2 "$APP"
 fi
 
@@ -193,23 +229,29 @@ if [[ "$NOTARIZE" == "1" ]]; then
 fi
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then
-    DMG="$TMP_DIR/$APP_NAME-$VERSION-macos.dmg"
+    DMG="$TMP_DIR/$DMG_NAME"
     echo "▶ Creating $DMG..."
-    mkdir -p "$REPO/dist" "$TMP_DIR/dmg"
+    mkdir -p "$DIST_DIR" "$TMP_DIR/dmg"
     ditto "$APP" "$TMP_DIR/dmg/$APP_NAME.app"
     ln -s /Applications "$TMP_DIR/dmg/Applications"
     hdiutil create -volname "$APP_NAME $VERSION" -fs HFS+ \
         -srcfolder "$TMP_DIR/dmg" -format UDZO -ov "$DMG"
     if [[ -n "$SIGN_IDENTITY" ]]; then
-        codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+        codesign --force "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$DMG"
     fi
     if [[ "$NOTARIZE" == "1" ]]; then
         notarize_and_staple "$DMG"
         "$SCRIPT_DIR/verify-macos-release.sh" "$DMG" "$VERSION"
     fi
-    mv "$DMG" "$REPO/dist/"
-    DMG="$REPO/dist/$APP_NAME-$VERSION-macos.dmg"
-    (cd "$REPO/dist" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+    if [[ "$NOTARIZE" != 1 ]]; then
+        mv -n "$DMG" "$DIST_DIR/"
+        test ! -e "$DMG"
+        (set -C; cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > "$DMG_NAME.sha256")
+    else
+        mv "$DMG" "$DIST_DIR/"
+        (cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > "$DMG_NAME.sha256")
+    fi
+    DMG="$DIST_DIR/$DMG_NAME"
     echo "✓  Packaged: $DMG"
 fi
 

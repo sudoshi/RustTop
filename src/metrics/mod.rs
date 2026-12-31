@@ -5,6 +5,8 @@ pub mod disk;
 pub mod gpu;
 pub mod memory;
 pub mod network;
+#[cfg(windows)]
+mod pdh;
 pub mod process;
 pub mod sensors;
 pub mod units;

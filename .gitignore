@@ -2,6 +2,9 @@
 /dist/
 .build/
 
+# Private agent and viewer pairings beside an explicit --config path
+*.lan/
+
 # Local Apple signing credentials and certificates
 /signing/
 

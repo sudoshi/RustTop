@@ -21,6 +21,7 @@ pub(super) fn pressure_color(col: u32, pressure: f32) -> u32 {
     }
 }
 fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let (a, b) = (settings::ink(a), settings::ink(b));
     let channel = |i: u32| {
         let x = ((a >> i) & 255) as f32;
         let y = ((b >> i) & 255) as f32;
@@ -70,6 +71,15 @@ pub(super) fn now_button() -> Rect {
 fn range_button(i: usize) -> Rect {
     r(208. + i as f32 * 70., 798., 64., 28.)
 }
+fn files_button() -> Rect {
+    r(422., 798., 60., 28.)
+}
+fn mark_button() -> Rect {
+    r(488., 798., 72., 28.)
+}
+fn compare_button() -> Rect {
+    r(566., 798., 84., 28.)
+}
 fn previous() -> Rect {
     r(982., 798., 102., 28.)
 }
@@ -100,21 +110,70 @@ impl App {
         if self.log.data.is_empty() {
             return;
         }
+        self.marker = None;
+        self.ending.stage = end::Stage::Idle;
         let at = self.log.get(t).ms;
         self.hold = Some((at, (at + 20_000).min(self.log.last())));
     }
-    pub(super) fn event(&mut self, next: bool) {
-        let at = self.held();
-        let found = if next {
-            self.log.events.iter().find(|e| e.0 > at)
-        } else {
-            self.log.events.iter().rev().find(|e| e.0 < at)
-        };
-        if let Some(&(ms, _)) = found {
-            self.seek(ms);
-        } else if next {
-            self.hold = None;
+    pub(super) fn drawer(&self) -> Option<&evidence::Evidence> {
+        self.log.evidence.get(&self.marker?)
+    }
+    pub(super) fn return_live(&mut self) {
+        self.hold = None;
+        self.preview_history = false;
+        self.marker = None;
+        self.suppress_hover = true;
+        self.ending.stage = end::Stage::Idle;
+    }
+    fn open_event(&mut self, key: (u64, usize)) {
+        let adapters = self.log.event_adapters(key.0, key.1);
+        if adapters != 0 {
+            self.log
+                .switch_device(key.0, adapters.trailing_zeros() as usize);
         }
+        self.seek(key.0);
+        self.marker = Some(key);
+        self.recorder = true;
+        self.detail = None;
+        self.filter = None;
+        self.suppress_hover = true;
+    }
+    pub(super) fn event(&mut self, next: bool) {
+        if self.mini || self.edit {
+            return;
+        }
+        let at = self.held();
+        // Use the metric as a tie-breaker so simultaneous CPU/RAM spikes
+        // are individually reachable even when drawn at the same pixel.
+        let found = if next {
+            let after = self.marker.unwrap_or((at, usize::MAX));
+            self.log.events.iter().find(|&&key| key > after)
+        } else {
+            let before = self
+                .marker
+                .unwrap_or((at, if self.hold.is_some() { 0 } else { usize::MAX }));
+            self.log.events.iter().rev().find(|&&key| key < before)
+        };
+        if let Some(&key) = found {
+            self.open_event(key);
+        } else if next {
+            self.return_live()
+        }
+    }
+    pub(super) fn step_change(&mut self, down: bool) {
+        let Some(e) = self.drawer() else { return };
+        let n = e.rows.len();
+        if n == 0 {
+            return;
+        }
+        let selected = e.rows.iter().position(|row| Some(row.key) == self.selected);
+        let i = match (selected, down) {
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+            (None, true) => 0,
+            (None, false) => n - 1,
+        };
+        self.select(Some(e.rows[i].key));
     }
     pub(super) fn strip(&self) -> Rect {
         r(36., 839. + self.extra_y(), self.size().width - 72., 47.)
@@ -137,29 +196,59 @@ impl App {
         let far = p(btn.x - self.extra(), btn.y);
         if self.strip().contains(q) {
             self.drag = Some(Drag::Time);
-            self.seek(self.strip_time(q));
+            let ms = self.strip_time(q);
+            let mut matching = self.log.events.iter().copied().filter(|k| k.0 == ms);
+            let first = matching.next();
+            let key = self
+                .marker
+                .filter(|m| m.0 == ms)
+                .and_then(|m| matching.find(|&k| k > m))
+                .or(first);
+            if let Some(k) = key {
+                self.open_event(k);
+            } else {
+                self.seek(ms);
+            }
+        } else if files_button().contains(btn) {
+            self.library_open()
+        } else if mark_button().contains(btn) {
+            self.mark_time()
+        } else if compare_button().contains(btn) {
+            self.compare_time()
         } else if previous().contains(far) {
             self.event(false)
         } else if next().contains(far) {
             self.event(true)
         } else if live().contains(far) {
-            self.hold = None
-        } else if let Some(j) = (0..3).find(|&j| range_button(j).contains(btn)) {
+            self.exit_archive()
+        } else if let Some(j) =
+            (0..3).find(|&j| self.replay.is_none() && range_button(j).contains(btn))
+        {
+            self.recorder_range(j);
+        }
+    }
+    pub(super) fn recorder_range(&mut self, j: usize) {
+        if self.replay.is_none() && j < WINDOWS.len() {
             self.log.span = WINDOWS[j];
             self.log.trim();
-            if self.hold.is_some() {
-                self.seek(self.held())
+            self.anchor = self.anchor.filter(|at| *at >= self.log.first());
+            if self.hold.is_some_and(|h| h.0 < self.log.first()) {
+                self.seek(self.log.first())
             }
         }
     }
     pub(super) fn snapshot(&self, q: Option<Point>) -> View {
         let mut at = self.held();
         let mut end = self.hold.map(|v| v.1.max(at)).unwrap_or(at);
-        let mut focus = self.selected;
+        let mut focus = self.selected.filter(|_| self.tool.is_none());
         let mut probing = self.hold.is_some();
-        if let Some(q) =
-            q.filter(|_| !self.mini && !self.edit && !self.suppress_hover && self.drag.is_none())
-        {
+        if let Some(q) = q.filter(|_| {
+            self.tool.is_none()
+                && !self.mini
+                && !self.edit
+                && !self.suppress_hover
+                && self.drag.is_none()
+        }) {
             if self.recorder && self.strip().contains(q) {
                 at = self.log.get(self.strip_time(q)).ms;
                 end = (at + 20_000).min(self.log.last());
@@ -172,6 +261,7 @@ impl App {
                 }
             } else if focus.is_none()
                 && self.detail.is_none()
+                && self.drawer().is_none()
                 && self.processes().contains(q)
                 && q.y >= ROW_TOP
             {
@@ -197,25 +287,41 @@ impl App {
             c(0x191b1e, 1.),
         );
         title(f, 34., 812. + y, "Flight recorder");
-        for j in 0..3 {
-            let b = range_button(j);
-            button(
-                f,
-                r(b.x, b.y + y, b.width, b.height),
-                DURATION[j],
-                self.log.span == WINDOWS[j],
-            )
+        if let Some(replay) = &self.replay {
+            label(f, 202., 812. + y, charts::short(&replay.name, 24), 12., PU);
+        } else {
+            for j in 0..3 {
+                let b = range_button(j);
+                button(
+                    f,
+                    r(b.x, b.y + y, b.width, b.height),
+                    DURATION[j],
+                    self.log.span == WINDOWS[j],
+                )
+            }
+        }
+        for (b, caption, active) in [
+            (
+                files_button(),
+                "Files",
+                matches!(self.tool, Some(tools::Tool::Library)),
+            ),
+            (mark_button(), "Mark A", self.anchor.is_some()),
+            (
+                compare_button(),
+                "Compare",
+                matches!(self.tool, Some(tools::Tool::Compare(_))),
+            ),
+        ] {
+            button(f, r(b.x, b.y + y, b.width, b.height), caption, active);
         }
         let b = self.strip();
         let start = self.log.first();
         let span = (self.log.last() - start).max(1);
         let x = |at: u64| b.x + b.width * (at - start) as f32 / span as f32;
-        let mut msg = format!(
-            "{} events   ·   {}s recorded",
-            self.log.events.len(),
-            span / 1000
-        );
+        let mut msg = format!("{} events  ·  {}s", self.log.events.len(), span / 1000);
         let mut color = MUT;
+        let mut described = false;
         for &(ms, i) in &self.log.events {
             let col = [CY, PU, GN, RED, AQUA][i];
             line(
@@ -227,21 +333,57 @@ impl App {
                 1.,
             );
             f.fill(&Path::circle(p(x(ms), b.y + 3.), 2.5), c(col, 1.));
-            if v.at == ms {
-                msg = history::LABELS[i].into();
+            if !described && v.at == ms && self.marker.is_none_or(|m| m.0 != ms || m.1 == i) {
+                described = true;
+                msg = if let Some(e) = self.log.evidence.get(&(ms, i)) {
+                    format!(
+                        "{}  ·  {:.0}%  {}",
+                        history::LABELS[i],
+                        e.value,
+                        if self.marker == Some((ms, i)) {
+                            "Esc"
+                        } else {
+                            "›"
+                        }
+                    )
+                } else {
+                    let mask = self.log.event_adapters(ms, i);
+                    if mask != 0 && !self.log.get(ms).other_gpus.is_empty() {
+                        let first = mask.trailing_zeros() + 1;
+                        let more = mask.count_ones() - 1;
+                        let extra = if more > 0 {
+                            format!(" +{more}")
+                        } else {
+                            String::new()
+                        };
+                        format!("{}  ·  GPU {first}{extra}", history::LABELS[i])
+                    } else {
+                        history::LABELS[i].into()
+                    }
+                };
                 color = col;
             }
         }
-        label(f, 439., 812. + y, msg, 13., color);
+        if let Some(at) = self.anchor {
+            line(f, p(x(at), b.y), p(x(at), b.y + b.height), PU, 1., 2.);
+            if !described {
+                msg = format!("A  ·  {}", self.log.get(at).time);
+                color = PU;
+            }
+        }
+        label(
+            f,
+            661.,
+            812. + y,
+            charts::short(&msg, ((175. + extra) / 7.8) as usize),
+            12.,
+            color,
+        );
         end(
             f,
             961. + extra,
             812. + y,
-            format!(
-                "{}    −{:.1}s",
-                self.log.get(v.at).time,
-                (self.log.last() - v.at) as f32 / 1000.
-            ),
+            self.log.get(v.at).time.as_str(),
             13.,
             WH,
         );
@@ -250,20 +392,41 @@ impl App {
         button(
             f,
             shifted(live()),
-            if self.paused { "Latest" } else { "Live" },
+            if let Some(replay) = &self.replay {
+                if replay.live.is_some() {
+                    "Exit replay"
+                } else {
+                    "Latest"
+                }
+            } else if self.paused {
+                "Latest"
+            } else {
+                "Live"
+            },
             !v.probing,
         );
         let chart = r(b.x, b.y + 9., b.width, b.height - 10.);
         for i in [1, 2, 0] {
-            self.trace(
-                f,
-                chart,
-                self.log.last(),
-                span,
-                |s| s.metric(i),
-                COLORS[i],
-                0.76,
-                1.15,
+            let path = Path::new(|line| {
+                self.log
+                    .overview
+                    .trace(i, self.log.max_gap, |ms, value, join| {
+                        let point = p(
+                            x(ms),
+                            chart.y + chart.height * (1. - value.clamp(0., 100.) / 100.),
+                        );
+                        if join {
+                            line.line_to(point);
+                        } else {
+                            line.move_to(point);
+                        }
+                    })
+            });
+            f.stroke(
+                &path,
+                Stroke::default()
+                    .with_width(1.15)
+                    .with_color(c(COLORS[i], 0.76)),
             );
         }
         line(f, p(x(v.at), b.y), p(x(v.at), b.y + b.height), WH, 1., 1.5);

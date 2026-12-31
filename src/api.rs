@@ -201,7 +201,12 @@ fn collect_snapshot(
     runtime: &RuntimeOptions,
 ) -> SystemSnapshot {
     metrics.refresh();
-    let alerts = alert_engine.evaluate(metrics, &runtime.alerts, Instant::now());
+    let alerts = alert_engine.evaluate(
+        metrics,
+        &runtime.alerts,
+        Instant::now(),
+        runtime.refresh_interval.as_millis() as u64,
+    );
     SystemSnapshot::from_metrics_with_alerts(metrics, alerts)
 }
 
@@ -364,11 +369,15 @@ pub fn prometheus_snapshot(snapshot: &SystemSnapshot) -> String {
     output.push_str("# HELP rusttop_gpu_usage_percent GPU usage percent by device.\n");
     output.push_str("# TYPE rusttop_gpu_usage_percent gauge\n");
     for gpu in &snapshot.gpus {
+        let Some(busy) = gpu.usage_percent else {
+            continue;
+        };
         let _ = writeln!(
             output,
-            "rusttop_gpu_usage_percent{{device=\"{}\"}} {:.2}",
+            "rusttop_gpu_usage_percent{{device=\"{}\",id=\"{}\"}} {:.2}",
             prometheus_label(&gpu.name),
-            gpu.usage_percent
+            prometheus_label(&gpu.id),
+            busy
         );
     }
 
@@ -464,6 +473,46 @@ mod tests {
         assert!(output.contains("rusttop_cpu_usage_percent"));
         assert!(output.contains("rusttop_memory_usage_percent"));
         assert!(output.contains("rusttop_process_count"));
+    }
+
+    #[test]
+    fn snapshot_preserves_unknown_gpu_counters_and_prometheus_ids() {
+        let mut metrics = SystemMetrics::new(false, SortField::Cpu, false);
+        metrics.gpu.devices = [Some(0.), Some(64.), None]
+            .into_iter()
+            .enumerate()
+            .map(|(i, busy)| crate::metrics::gpu::Gpu {
+                id: format!("pci:{i}"),
+                name: "Twin".into(),
+                busy,
+                ..Default::default()
+            })
+            .collect();
+        let snapshot = SystemSnapshot::from_metrics_with_alerts(&metrics, Vec::new());
+        let output = prometheus_snapshot(&snapshot);
+        let lines: Vec<_> = output
+            .lines()
+            .filter(|l| l.starts_with("rusttop_gpu_usage_percent"))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                r#"rusttop_gpu_usage_percent{device="Twin",id="pci:0"} 0.00"#,
+                r#"rusttop_gpu_usage_percent{device="Twin",id="pci:1"} 64.00"#
+            ]
+        );
+        let json = serde_json::to_value(snapshot).unwrap();
+        assert_eq!(json["gpus"][0]["usage_percent"], 0.0);
+        assert_eq!(json["gpus"][2]["id"], "pci:2");
+        for field in [
+            "usage_percent",
+            "vram_used",
+            "vram_total",
+            "fan_rpm",
+            "fan_percent",
+        ] {
+            assert!(json["gpus"][2].get(field).unwrap().is_null());
+        }
     }
 
     #[test]

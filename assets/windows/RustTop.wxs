@@ -1,26 +1,55 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="RustTop" Manufacturer="RustTop Contributors"
-           Version="$(AppVersion)" Language="1033" Scope="perMachine"
+           Version="$(AppVersion)" Language="1033" Scope="perMachine" InstallerVersion="500"
            UpgradeCode="A7B3444F-A344-47E8-BEE7-EF5435F9E77D">
     <MajorUpgrade DowngradeErrorMessage="A newer version of RustTop is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="RustTop.ico" SourceFile="$(IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="RustTop.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/sudoshi/RustTop" />
+    <!-- Preserve pairing state across major upgrades. On a real uninstall,
+         remove only the files owned by the machine-wide service. -->
+    <SetProperty Id="RustTopStateOnRemove" Value="[RustTopServiceFolder]"
+                 Before="RemoveFiles" Sequence="execute"
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="RustTop">
         <Component Id="RustTopApp" Guid="*" Bitness="always64">
           <File Id="RustTopExe" Name="rust_top.exe" Source="$(ExePath)" KeyPath="yes" />
+          <!-- No service start at installation. An administrator can explicitly
+               enable boot-time sharing on a machine without an interactive login. -->
+          <ServiceInstall Id="RustTopLanService" Name="RustTopLan"
+                          DisplayName="RustTop LAN monitor"
+                          Description="Shares aggregate resource readings with paired RustTop viewers."
+                          Start="demand" Type="ownProcess" ErrorControl="normal"
+                          Account="NT AUTHORITY\LocalService" Arguments="agent service" />
+          <ServiceControl Id="RustTopLanControl" Name="RustTopLan"
+                          Stop="both" Remove="uninstall" Wait="yes" />
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="RustTop"
                     Target="[#RustTopExe]" WorkingDirectory="INSTALLFOLDER"
-                    Description="RustTop System Monitor" Icon="RustTop.ico" />
+                    Description="RustTop System Monitor" Icon="RustTop.ico">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="io.github.sudoshi.RustTop" />
+          </Shortcut>
         </Component>
+        <Directory Id="RustTopServiceFolder" Name="AgentState">
+          <Component Id="RustTopAgentState" Guid="BA30B596-7046-4356-9519-8C1049416444" Bitness="always64">
+            <CreateFolder>
+              <PermissionEx Id="RustTopAgentAcl" Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)" />
+            </CreateFolder>
+            <RemoveFile Id="RemoveServiceSettings" Name="settings.bin" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceOwner" Name="owner" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceReady" Name="running" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceControl" Name="control" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceUpdate" Name="update" On="uninstall" Property="RustTopStateOnRemove" />
+          </Component>
+        </Directory>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
     <Feature Id="Main" Title="RustTop" Level="1">
       <ComponentRef Id="RustTopApp" />
+      <ComponentRef Id="RustTopAgentState" />
     </Feature>
   </Package>
 </Wix>

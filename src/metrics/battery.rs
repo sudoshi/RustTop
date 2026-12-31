@@ -30,9 +30,122 @@ fn read_batteries() -> Vec<BatteryInfo> {
     read_batteries_in(std::path::Path::new("/sys/class/power_supply"))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn read_batteries() -> Vec<BatteryInfo> {
-    Vec::new()
+    let Ok(out) = std::process::Command::new("/usr/bin/pmset")
+        .args(["-g", "batt"])
+        .output()
+    else {
+        return vec![];
+    };
+    if !out.status.success() {
+        return vec![];
+    }
+    parse_pmset(&String::from_utf8_lossy(&out.stdout))
+        .into_iter()
+        .collect()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_pmset(text: &str) -> Option<BatteryInfo> {
+    let line = text.lines().find(|line| line.contains("InternalBattery"))?;
+    let (head, tail) = line.split_once('%')?;
+    let pct = head.split_whitespace().next_back()?.parse::<u8>().ok()?;
+    if pct > 100 || line.contains("present: false") {
+        return None;
+    }
+    let state = tail
+        .split(';')
+        .nth(1)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    Some(BatteryInfo {
+        name: "Internal battery".into(),
+        capacity_percent: Some(pct as f32),
+        health_percent: None,
+        status: match state.as_str() {
+            "charging" | "finishing charge" => "Charging",
+            "discharging" => "Discharging",
+            "charged" => "Full",
+            "not charging" | "ac attached" => "Not charging",
+            _ => "Unknown",
+        }
+        .into(),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn read_batteries() -> Vec<BatteryInfo> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: the API takes one writable SYSTEM_POWER_STATUS for this call.
+    if unsafe { GetSystemPowerStatus(&mut power) } == 0 {
+        return vec![];
+    }
+    windows_power(
+        power.BatteryFlag,
+        power.BatteryLifePercent,
+        power.ACLineStatus,
+    )
+    .into_iter()
+    .collect()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_power(flags: u8, pct: u8, ac: u8) -> Option<BatteryInfo> {
+    if flags == 255 || flags & 128 != 0 || pct > 100 {
+        return None;
+    }
+    let status = if flags & 8 != 0 {
+        "Charging"
+    } else if ac == 0 {
+        "Discharging"
+    } else if ac == 1 && pct == 100 {
+        "Full"
+    } else if ac == 1 {
+        "Not charging"
+    } else {
+        "Unknown"
+    };
+    Some(BatteryInfo {
+        name: "System battery".into(),
+        capacity_percent: Some(pct as f32),
+        health_percent: None,
+        status: status.into(),
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn read_batteries() -> Vec<BatteryInfo> {
+    vec![]
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+    #[test]
+    fn absent_or_unknown_batteries_stay_unavailable() {
+        assert!(parse_pmset("Now drawing from 'AC Power'").is_none());
+        assert!(parse_pmset("-InternalBattery-0  101%; charging;").is_none());
+        let battery=parse_pmset("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)  59%; discharging; 4:22 remaining present: true").unwrap();
+        assert_eq!(
+            (battery.capacity_percent, battery.status.as_str()),
+            (Some(59.), "Discharging")
+        );
+        assert_eq!(
+            parse_pmset("-InternalBattery-0  80%; not charging;")
+                .unwrap()
+                .status,
+            "Not charging"
+        );
+        for flags in [128, 255] {
+            assert!(windows_power(flags, 87, 1).is_none());
+        }
+        assert!(windows_power(1, 255, 0).is_none());
+        assert_eq!(windows_power(8, 65, 1).unwrap().status, "Charging");
+        assert_eq!(windows_power(1, 80, 0).unwrap().status, "Discharging");
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -45,7 +158,10 @@ fn read_batteries_in(root: &std::path::Path) -> Vec<BatteryInfo> {
     for entry in entries.flatten() {
         let path = entry.path();
         let power_type = read_trimmed(path.join("type"));
-        if power_type.as_deref() != Some("Battery") {
+        if power_type.as_deref() != Some("Battery")
+            || read_trimmed(path.join("scope")).as_deref() == Some("Device")
+            || read_trimmed(path.join("present")).as_deref() == Some("0")
+        {
             continue;
         }
 
@@ -53,7 +169,9 @@ fn read_batteries_in(root: &std::path::Path) -> Vec<BatteryInfo> {
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "Battery".to_string());
-        let capacity_percent = read_number(path.join("capacity")).map(|value| value as f32);
+        let capacity_percent = read_number(path.join("capacity"))
+            .filter(|v| *v <= 100)
+            .map(|value| value as f32);
         let status = read_trimmed(path.join("status")).unwrap_or_else(|| "Unknown".to_string());
         let health_percent = battery_health_percent(&path);
 

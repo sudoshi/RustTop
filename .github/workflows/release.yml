@@ -12,6 +12,14 @@ on:
       - 'scripts/build-macos-app.sh'
       - 'scripts/verify-macos-release.sh'
       - 'scripts/check-icons.py'
+      - 'scripts/check-lan.py'
+      - 'scripts/check-lan-window.py'
+      - 'scripts/check-lan-fleet.py'
+      - 'scripts/check-linux-window.sh'
+      - 'scripts/check-linux-installer.sh'
+      - 'scripts/check-macos-installer.sh'
+      - 'assets/rust_top.desktop'
+      - 'debian/**'
       - '.github/workflows/release.yml'
   push:
     tags:
@@ -57,7 +65,7 @@ jobs:
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Install cargo-deb
-        run: cargo install cargo-deb
+        run: cargo install cargo-deb --locked --version 3.8.0
 
       - name: Build .deb package
         run: cargo deb --target ${{ matrix.target }} --no-build
@@ -67,32 +75,22 @@ jobs:
           mkdir -p dist
           cp target/${{ matrix.target }}/debian/*.deb dist/
 
-      - name: Verify the binary runs on the glibc version the package declares
+      - name: Install and exercise the Debian package on the declared glibc baseline
+        env:
+          USE_HOSTED_INSTALL: ${{ runner.environment }}
         run: |
-          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/deb"
-          binary="$RUNNER_TEMP/deb/usr/bin/rust_top"
-          required="$(objdump -T "$binary" | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1 | sed 's/GLIBC_//')"
-          declared="$(dpkg-deb -f dist/*.deb Depends | sed -nE 's/.*libc6 \(>= ([0-9.]+)\).*/\1/p')"
-          echo "glibc required: $required, declared: $declared"
-          test -n "$required" && test -n "$declared"
-          dpkg --compare-versions "$required" le "$declared"
-          "$binary" --version
-
-      - name: Verify icons in the Debian installer
-        run: python3 scripts/check-icons.py linux "$RUNNER_TEMP/deb"
-
-      - name: Install the package and open its default window
-        run: |
-          sudo apt-get install -y ./dist/*.deb xvfb xauth imagemagick x11-utils \
+          sudo apt-get install -y xvfb xauth imagemagick x11-utils xdotool xclip \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 mesa-vulkan-drivers
-          xvfb-run -a -s "-screen 0 1700x960x24" bash scripts/check-linux-window.sh dashboard.png
+          bash scripts/check-linux-installer.sh dist/*.deb
 
       - name: Upload the window screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: linux-dashboard-screenshot
-          path: dashboard.png
+          path: |
+            dashboard.png
+            end-dashboard.png
           if-no-files-found: warn
 
       - name: Upload artifacts
@@ -161,14 +159,19 @@ jobs:
             target
           key: macos-cargo-universal-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build universal app (Intel + Apple Silicon)
+      - name: Build a universal test image without release credentials
         env:
+          RUSTTOP_PACKAGE_DMG: "1"
+          RUSTTOP_SIGN_IDENTITY: "-"
+          RUSTTOP_NOTARIZE: "0"
           RUSTTOP_UNIVERSAL: "1"
           RUSTTOP_LOCKED: "1"
         run: ./scripts/build-macos-app.sh </dev/null
 
-      - name: Verify standard and Retina app icon sizes
-        run: python3 scripts/check-icons.py macos RustTop.app
+      - name: Mount, install, launch and remove the universal app
+        env:
+          USE_HOSTED_INSTALL: ${{ runner.environment }}
+        run: bash scripts/check-macos-installer.sh dist/*.dmg
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

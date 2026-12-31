@@ -39,7 +39,7 @@ impl App {
                 };
                 let x = b.x + b.width * (1. - (end - s.ms) as f32 / span as f32);
                 let y = b.y + b.height * (1. - value.clamp(0., 100.) / 100.);
-                if prev.is_some_and(|t| s.ms - t <= self.log.max_gap) {
+                if !s.gap_before && prev.is_some_and(|t| s.ms - t <= self.log.max_gap) {
                     path.line_to(p(x, y))
                 } else {
                     path.move_to(p(x, y))
@@ -65,7 +65,7 @@ impl App {
             94. / self
                 .log
                 .range(v.end, MINUTE)
-                .filter_map(|s| s.metric(i))
+                .filter_map(|s| self.log.metric(s, i))
                 .fold(1024., f32::max)
         };
         let focused = v
@@ -76,7 +76,7 @@ impl App {
             b,
             v.end,
             MINUTE,
-            |s| s.metric(i).map(|n| n * factor),
+            |s| self.log.metric(s, i).map(|n| n * factor),
             col,
             if focused.is_some() { 0.43 } else { 1. },
             1.7,
@@ -97,7 +97,7 @@ impl App {
         if v.probing {
             line(f, p(x, b.y), p(x, b.y + b.height), WH, 0.6, 1.);
         }
-        if let Some(val) = self.log.get(v.at).metric(i) {
+        if let Some(val) = self.log.metric(self.log.get(v.at), i) {
             let q = p(x, b.y + b.height * (1. - val * factor / 100.));
             f.fill(
                 &Path::circle(q, if v.probing { 4. } else { 2.6 }),
@@ -121,7 +121,7 @@ impl App {
             return Load::between(current, current, 1.);
         };
         let previous = self.log.get(self.log.step(v.at, false));
-        if v.at - previous.ms > self.log.max_gap {
+        if self.log.get(v.at).gap_before || v.at - previous.ms > self.log.max_gap {
             return Load::between(current, current, 1.);
         }
         let before = read(previous).unwrap_or(current);
@@ -129,8 +129,8 @@ impl App {
         Load::between(before, current, a * a * (3. - 2. * a))
     }
     pub(super) fn animated(&self, v: View, i: usize) -> Option<Load> {
-        let value = self.log.get(v.at).metric(i)?;
-        Some(self.interpolate(v, value, |s| s.metric(i)))
+        let value = self.log.metric(self.log.get(v.at), i)?;
+        Some(self.interpolate(v, value, |s| self.log.metric(s, i)))
     }
     fn thermometer(&self, f: &mut Frame, b: Rect, v: View, index: usize, value: f32) -> f32 {
         let load = self.interpolate(v, value, |s| s.threads.get(index).copied());
@@ -145,12 +145,13 @@ impl App {
     }
     pub(super) fn draw_gauges(&self, f: &mut Frame, v: View) {
         let s = self.log.get(v.at);
+        let gpu = self.log.gpu(s);
         for (k, &i) in self.cards.iter().enumerate() {
             let b = self.card(k);
             let x = b.x;
             let y = b.y;
             let right = x + b.width - 20.;
-            let col = pressure_color(COLORS[i], s.metric(i).unwrap_or(0.));
+            let col = pressure_color(COLORS[i], self.log.metric(s, i).unwrap_or(0.));
             if self.log.high(v.at, i) {
                 glow(f, r(x + 3., y + 3., b.width - 6., b.height - 6.), col);
             }
@@ -174,12 +175,17 @@ impl App {
                     s.total as f64 / 1073741824.
                 ),
                 _ => {
-                    if let Some((_, total)) = s.gpu.vram {
+                    if !s.other_gpus.is_empty() {
+                        self.log.position(s).map_or_else(
+                            || "GPU unavailable".into(),
+                            |n| format!("{}  ·  {}", n + 1, short(&gpu.name, 14)),
+                        )
+                    } else if let Some((_, total)) = gpu.vram {
                         format!("{} VRAM", bytes(total))
-                    } else if s.gpu.name.is_empty() {
+                    } else if gpu.name.is_empty() {
                         "GPU unavailable".into()
                     } else {
-                        short(&s.gpu.name, 20)
+                        short(&gpu.name, 20)
                     }
                 }
             };
@@ -213,7 +219,7 @@ impl App {
                         _ => temperature(s.cpu_temp),
                     },
                     1 => {
-                        if s.pressure.is_some_and(|v| v != "normal") {
+                        if s.pressure.as_deref().is_some_and(|v| v != "normal") {
                             "Memory pressure".into()
                         } else if s.ram > 78.
                             && self
@@ -226,7 +232,7 @@ impl App {
                             format!("Swap {}", bytes(s.swap[0]))
                         }
                     }
-                    _ => temperature(s.gpu.temp),
+                    _ => temperature(gpu.temp),
                 }
             };
             label(
@@ -240,10 +246,10 @@ impl App {
             let peak = self
                 .log
                 .range(v.end, MINUTE)
-                .filter_map(|s| s.metric(i))
+                .filter_map(|s| self.log.metric(s, i))
                 .max_by(f32::total_cmp);
             let val = if v.probing {
-                s.metric(i).map(|n| format!("{n:.1}%"))
+                self.log.metric(s, i).map(|n| format!("{n:.1}%"))
             } else {
                 peak.map(|n| format!("Peak {n:.0}%"))
             };
@@ -260,6 +266,7 @@ impl App {
     }
     pub(super) fn tiles(&self, f: &mut Frame, v: View) {
         let s = self.log.get(v.at);
+        let gpu = self.log.gpu(s);
         for (slot, &i) in self.tiles.iter().enumerate() {
             let b = self.tile(slot);
             let x = b.x + 16.;
@@ -271,7 +278,11 @@ impl App {
                 f,
                 x,
                 y + 25.,
-                ["CPU threads", "Thermals & power", "Network  ›", "Storage"][i],
+                if i == 1 && s.battery.is_some() && w < 244. {
+                    "Thermals"
+                } else {
+                    ["CPU threads", "Thermals & power", "Network  ›", "Storage"][i]
+                },
             );
             match i {
                 0 => {
@@ -339,13 +350,37 @@ impl App {
                     }
                 }
                 1 => {
+                    if let Some(battery) = s.battery {
+                        let suffix = if battery.charging { " +" } else { "" };
+                        let caption = if w >= 266. || (194. ..244.).contains(&w) {
+                            "Battery "
+                        } else {
+                            "Bat "
+                        };
+                        end(
+                            f,
+                            right,
+                            y + 25.,
+                            format!("{caption}{}%{suffix}", battery.percent),
+                            12.,
+                            MUT,
+                        );
+                    }
                     let rows = [
-                        ("CPU", s.cpu_temp, "°C", 100.),
-                        ("GPU", s.gpu.temp, "°C", 100.),
+                        if s.cpu_temp.is_none() && s.system_temp.is_some() {
+                            ("System", s.system_temp, "°C", 100.)
+                        } else {
+                            ("CPU", s.cpu_temp, "°C", 100.)
+                        },
+                        ("GPU", gpu.temp, "°C", 100.),
                         ("Storage", s.disk_temp, "°C", 100.),
-                        ("GPU fan", s.gpu.fan.map(|n| n as f32), "rpm", 4000.),
-                        ("GPU clock", s.gpu.clock.map(|n| n as f32), "MHz", 3000.),
-                        ("GPU power", s.gpu.watts, "W", 300.),
+                        if let Some(fan) = gpu.fan_percent {
+                            ("GPU fan", Some(fan as f32), "%", 100.)
+                        } else {
+                            ("GPU fan", gpu.fan.map(|n| n as f32), "rpm", 4000.)
+                        },
+                        ("GPU clock", gpu.clock.map(|n| n as f32), "MHz", 3000.),
+                        ("GPU power", gpu.watts, "W", 300.),
                     ];
                     for (j, (name, val, unit, scale)) in rows.into_iter().enumerate() {
                         let h = y + 43. + (j as f32 + 0.5) * (b.height - 54.) / 6.;
@@ -552,6 +587,7 @@ impl App {
     }
     pub(super) fn details(&self, f: &mut Frame, v: View, i: usize) {
         let s = self.log.get(v.at);
+        let gpu = self.log.gpu(s);
         let b = self.processes();
         let x = b.x + 20.;
         let right = b.x + b.width - 20.;
@@ -574,10 +610,10 @@ impl App {
                 bytes(s.available)
             ),
             2 => {
-                if s.gpu.name.is_empty() {
+                if gpu.name.is_empty() {
                     "GPU unavailable".into()
                 } else {
-                    short(&s.gpu.name, 32)
+                    short(&gpu.name, 32)
                 }
             }
             _ => format!("Down {}    Up {}", rate(s.network[0]), rate(s.network[1])),
@@ -589,18 +625,37 @@ impl App {
             self.plot(f, self.expanded_plot(), 4, PU, v);
         }
         let sub = match i {
+            0 if s.cpu_clusters.is_some() => {
+                let [fast, efficient] = s.cpu_clusters.unwrap_or_default();
+                format!("{fast} performance + {efficient} efficiency cores   ·   Logical usage")
+            }
             0 => s
                 .physical
                 .map(|n| format!("{n} physical cores   ·   Logical processor usage"))
                 .unwrap_or("Logical processor usage".into()),
             1 => s
                 .pressure
+                .as_deref()
                 .map(|p| format!("Memory pressure   ·   {p}"))
                 .unwrap_or("Memory breakdown".into()),
+            2 if !gpu.id.is_empty() => format!("GPU  ·  {}", short(&gpu.id, 32)),
             2 => "Graphics processor".into(),
             _ => "Traffic by process   ·   Download / Upload".into(),
         };
         text(f, x, y + 244., sub, 14., WH, H::Left, true);
+        if let Some(area) = self.device_button() {
+            let index = self
+                .log
+                .position(s)
+                .map(|n| (n + 1).to_string())
+                .unwrap_or_else(|| "—".into());
+            button(
+                f,
+                area,
+                &format!("U   Next   {index}/{}", s.other_gpus.len() + 1),
+                false,
+            );
+        }
         if i == 0 {
             let count = s.threads.len().min(32);
             let cols = count.div_ceil(8).max(1);
@@ -619,7 +674,7 @@ impl App {
                 .iter()
                 .filter_map(|p| p.net.map(|n| (&p.name, n)))
                 .collect();
-            tasks.sort_by_key(|v| std::cmp::Reverse(v.1[0] + v.1[1]));
+            tasks.sort_by_key(|v| std::cmp::Reverse(v.1[0].saturating_add(v.1[1])));
             let mut rows: Vec<_> = tasks
                 .iter()
                 .take(6)
@@ -672,33 +727,33 @@ impl App {
                     (
                         "Utilization",
                         (
-                            s.gpu.busy.map(|u| format!("{u:.0}%")).unwrap_or("—".into()),
-                            s.gpu.busy,
+                            gpu.busy.map(|u| format!("{u:.0}%")).unwrap_or("—".into()),
+                            gpu.busy,
                         ),
                     ),
-                    ("Temperature", (temperature(s.gpu.temp), s.gpu.temp)),
+                    ("Temperature", (temperature(gpu.temp), gpu.temp)),
                     (
                         "Core clock",
                         (
-                            s.gpu
-                                .clock
-                                .map(|v| format!("{v} MHz"))
-                                .unwrap_or("—".into()),
+                            gpu.clock.map(|v| format!("{v} MHz")).unwrap_or("—".into()),
                             None,
                         ),
                     ),
-                    (
-                        "VRAM",
-                        s.gpu
-                            .vram
-                            .map(|(u, t)| {
-                                (
-                                    format!("{} / {}", bytes(u), bytes(t)),
-                                    Some(u as f32 * 100. / t as f32),
-                                )
-                            })
-                            .unwrap_or(("—".into(), None)),
-                    ),
+                    if let Some(shared) = gpu.shared_bytes.filter(|_| gpu.vram.is_none()) {
+                        ("System memory", (bytes(shared), None))
+                    } else {
+                        (
+                            "VRAM",
+                            gpu.vram
+                                .map(|(u, t)| {
+                                    (
+                                        format!("{} / {}", bytes(u), bytes(t)),
+                                        Some(u as f32 * 100. / t as f32),
+                                    )
+                                })
+                                .unwrap_or(("—".into(), None)),
+                        )
+                    },
                 ]
             };
             for (j, (name, (value, pct))) in rows.into_iter().enumerate() {

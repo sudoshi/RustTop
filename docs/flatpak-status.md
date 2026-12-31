@@ -1,6 +1,6 @@
 # RustTop Flatpak Status
 
-Status: incomplete and not release-ready.
+**Draft only.** The 1.1 installation checks cover DEB, DMG and MSI. The Flatpak manifest predates the optional tray and notifications introduced in 0.8. LAN discovery and the background agent have no verified Flatpak integration. Use a native installation for systemd user startup.
 
 The repository includes `io.github.sudoshi.RustTop.yml`, but the Flatpak path is
 not complete until Rust crate sources are generated and the sandbox permissions
@@ -8,7 +8,7 @@ are validated on real systems.
 
 ## Current Manifest State
 
-The manifest currently:
+The draft manifest has the following settings.
 
 - Uses `org.freedesktop.Platform` and `org.freedesktop.Sdk` `24.08`.
 - Adds the Rust stable SDK extension.
@@ -26,7 +26,7 @@ offline. It is not present in the current checkout, so a Flatpak build cannot be
 treated as complete.
 
 Generate it with the Flatpak cargo source generator before attempting a release
-or Flathub submission. A typical workflow is:
+or Flathub submission. Run the generator from the project root.
 
 ```bash
 python3 flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
@@ -41,7 +41,9 @@ committed or otherwise supplied by the packaging workflow.
 The requested permissions must be validated because RustTop is a system monitor,
 and a Flatpak sandbox can change what the app can see.
 
-Validate at minimum:
+The manifest does not declare access to `org.freedesktop.Notifications` or `org.kde.StatusNotifierWatcher`. Decide whether to use a desktop portal or narrowly scoped bus permissions. Test the tray, snooze and notification delivery inside the sandbox, including failure without a host. Check the SDK toolchain against the current `Cargo.lock`.
+
+Also check these behaviors before distribution.
 
 - The app launches under Wayland and X11 fallback.
 - `iced` can render through the requested DRI access.
@@ -67,5 +69,4 @@ Validate at minimum:
 - [ ] Document any sandbox-limited panels in `docs/platform-support.md`.
 - [ ] Review requested permissions before Flathub submission.
 
-Until those items are complete, Flatpak should be advertised only as a draft
-manifest, not as a supported installation path.
+Keep the manifest in draft status until those checks pass.

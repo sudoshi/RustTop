@@ -1,4 +1,5 @@
 //! Live, resizable dashboard and its window and input state.
+mod archive;
 mod panels;
 use crate::config::{Cli, RuntimeOptions};
 use crate::metrics::units::{format_binary_bytes as bytes, format_binary_rate as rate};
@@ -16,12 +17,33 @@ use iced::{
 use live::{Key, Sample};
 use std::time::{Duration, Instant};
 use std::{path::PathBuf, sync::Arc};
+#[cfg(test)]
+mod benchmark;
 mod charts;
+mod companion;
+mod compare;
+#[cfg(any(target_os = "linux", test))]
+mod containers;
+mod devices;
+mod drawer;
+mod end;
+mod evidence;
+mod families;
 mod history;
 mod inspect;
+mod inspector;
+mod library;
 mod live;
+mod machines;
+mod navigation;
+mod overview;
+mod report;
+mod settings;
+pub(crate) mod summary;
 #[cfg(test)]
 mod tests;
+mod tools;
+mod watch;
 use history::History;
 use inspect::*;
 const W: f32 = 1320.;
@@ -36,6 +58,7 @@ const WH: u32 = 0xf3f3ef;
 const MUT: u32 = 0xadb1b4;
 const COLORS: [u32; 3] = [CY, PU, GN];
 fn c(rgb: u32, a: f32) -> Color {
+    let rgb = settings::ink(rgb);
     Color::from_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, a)
 }
 fn p(x: f32, y: f32) -> Point {
@@ -170,7 +193,16 @@ fn dial(f: &mut Frame, x: f32, y: f32, rad: f32, value: Option<Load>, name: &str
         rad * 0.535,
         WH,
     );
-    center(f, x, y + rad * 0.67, name, 13., col);
+    if settings::annotate() && value.is_some() {
+        let band = match val.round() as u32 {
+            0..=32 => "low",
+            33..=66 => "mid",
+            _ => "high",
+        };
+        center(f, x, y + rad * 0.84, format!("{name} · {band}"), 11., col);
+    } else {
+        center(f, x, y + rad * 0.67, name, 13., col);
+    }
 }
 const MINI: Size = Size::new(438., 412.);
 const FULL: Size = Size::new(W, HEIGHT);
@@ -194,15 +226,20 @@ enum Drag {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Lan(machines::Event),
     Reading(Arc<Sample>),
+    FileDone(Result<library::Completed, String>),
     Resize(Size),
     Wheel(Point, i32),
     Check,
+    Tray(crate::desktop::Action),
+    Delivered(Option<bool>),
     Animate,
     Recorder,
     Float,
     Down(Point),
     Move(Point),
+    Leave,
     Up(Option<Point>),
     Toggle,
     Pause,
@@ -221,6 +258,7 @@ struct Preferences {
     translucent: bool,
     motion: bool,
     span: u64,
+    options: settings::Options,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -233,6 +271,7 @@ impl Default for Preferences {
             translucent: true,
             motion: true,
             span: 900_000,
+            options: Default::default(),
         }
     }
 }
@@ -249,6 +288,7 @@ impl Preferences {
         if t != [0, 1, 2, 3] || g != [0, 1, 2] || !history::WINDOWS.contains(&prefs.span) {
             return Self::default();
         }
+        prefs.options.validate();
         prefs.split = prefs.split.clamp(MIN_SPLIT, MAX_SPLIT);
         prefs.size[0] = prefs.size[0].clamp(1024., 7680.);
         prefs.size[1] = prefs.size[1].clamp(630., 4320.);
@@ -256,13 +296,25 @@ impl Preferences {
     }
 }
 struct App {
+    lan: machines::Network,
     mini: bool,
     pin: bool,
     paused: bool,
     edit: bool,
     log: History,
+    watches: watch::Watchlist,
+    library: library::Library,
+    replay: Option<library::Replay>,
+    anchor: Option<u64>,
+    gpu_enabled: bool,
+    #[cfg(target_os = "linux")]
+    containers: Option<containers::Registry>,
+    origin: Instant,
+    resume_after: Option<u64>,
     hold: Option<(u64, u64)>,
+    marker: Option<(u64, usize)>,
     suppress_hover: bool,
+    preview_history: bool,
     detail: Option<usize>,
     recorder: bool,
     floating: bool,
@@ -277,6 +329,8 @@ struct App {
     sort: usize,
     desc: bool,
     selected: Option<Key>,
+    ending: end::Ending,
+    tool: Option<tools::Tool>,
     filter: Option<String>,
     icon: Handle,
     interval: Duration,
@@ -289,6 +343,13 @@ struct App {
     mini_size: Size,
     path: Option<PathBuf>,
     dirty: Option<Instant>,
+    options: settings::Options,
+    companion: companion::Companion,
+    save_failed: bool,
+    copied: Option<(Instant, String)>,
+    keyboard_row: bool,
+    layout_focus: Option<usize>,
+    help_more: bool,
 }
 impl App {
     fn new(runtime: &RuntimeOptions, cli: &Cli) -> Self {
@@ -299,15 +360,28 @@ impl App {
         let prefs = Preferences::read(path.as_ref());
         let mut log = History::new(runtime.refresh_interval.as_millis() as u64);
         log.span = prefs.span;
+        log.alerts = runtime.alerts.clone();
         let full_size = Size::new(prefs.size[0], prefs.size[1]);
         Self {
+            lan: machines::Network::new(runtime, cli),
             mini: cli.mini,
             pin: false,
             paused: false,
             edit: false,
             log,
+            watches: Default::default(),
+            library: Default::default(),
+            replay: None,
+            anchor: None,
+            gpu_enabled: runtime.gpu_allowed,
+            #[cfg(target_os = "linux")]
+            containers: cli.containers.then(containers::Registry::default),
+            origin: Instant::now(),
+            resume_after: None,
             hold: None,
+            marker: None,
             suppress_hover: false,
+            preview_history: false,
             detail: None,
             recorder: false,
             floating: false,
@@ -322,6 +396,8 @@ impl App {
             sort: 1,
             desc: true,
             selected: None,
+            ending: end::Ending::new(),
+            tool: None,
             filter: None,
             interval: runtime.refresh_interval,
             received: Instant::now(),
@@ -333,6 +409,13 @@ impl App {
             mini_size: MINI,
             path,
             dirty: None,
+            options: prefs.options,
+            companion: companion::Companion::new(),
+            save_failed: false,
+            copied: None,
+            keyboard_row: false,
+            layout_focus: None,
+            help_more: false,
             // Prefilter the large artwork for a crisp two-scale toolbar icon.
             icon: {
                 let image =
@@ -345,6 +428,15 @@ impl App {
         }
     }
     fn save(&mut self) {
+        // Offline launch never writes preferences. In-app replay keeps the
+        // live window length and can still save a pending layout change.
+        let live = match &self.replay {
+            Some(replay) => match &replay.live {
+                Some(live) => live,
+                None => return,
+            },
+            None => &self.log,
+        };
         if self.dirty.take().is_none() {
             return;
         }
@@ -356,22 +448,22 @@ impl App {
                 cards: self.cards,
                 translucent: self.translucent,
                 motion: self.motion,
-                span: self.log.span,
+                span: live.span,
+                options: self.options,
             };
-            let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-            if let Ok(data) = serde_json::to_vec_pretty(&prefs) {
-                if let Err(e) =
-                    std::fs::write(&temp, data).and_then(|_| std::fs::rename(temp, path))
-                {
+            self.save_failed = match prefs.write(path) {
+                Ok(()) => false,
+                Err(e) => {
                     eprintln!("Could not save dashboard settings: {e}");
+                    true
                 }
-            }
+            };
         }
     }
     fn base(&self) -> Size {
         if self.mini {
             MINI
-        } else if self.recorder {
+        } else if self.recorder && !self.lan.open {
             EXTENDED
         } else {
             FULL
@@ -424,11 +516,19 @@ impl App {
         )
     }
     fn page(&self) -> usize {
-        ((self.processes().height - 90.) / ROW_H).floor() as usize
+        (self.rows_height() / ROW_H).floor() as usize
+    }
+    fn rows_height(&self) -> f32 {
+        let footer = if self.end_target().is_some() {
+            end::FOOTER_H
+        } else {
+            0.
+        };
+        self.processes().height - 90. - footer
     }
     fn display_rows(&self, at: u64) -> Vec<usize> {
         let mut rows = self.rows_at(at);
-        let begin = self.offset.min(rows.len().saturating_sub(self.page()));
+        let begin = self.row_start(&rows, at);
         rows.drain(..begin);
         rows.truncate(self.page());
         rows
@@ -476,11 +576,14 @@ impl App {
     }
     fn columns(&self) -> [f32; 5] {
         let b = self.processes();
+        // Ten monospace digits take about 78 points. Keep a gap even when
+        // the CPU divider is at its rightmost position.
+        let pid = b.x + b.width * 0.806;
         [
             b.x + 18.,
             b.x + b.width * 0.474,
-            b.x + b.width * 0.67,
-            b.x + b.width * 0.806,
+            (b.x + b.width * 0.67).min(pid - 81.),
+            pid,
             b.x + b.width - 18.,
         ]
     }
@@ -557,6 +660,11 @@ impl App {
             r(x, y + trace_height + gap, w, bar_height),
         )
     }
+    fn previews_history(&self, q: Point) -> bool {
+        !self.mini
+            && !self.edit
+            && (self.recorder && self.strip().contains(q) || self.probe(q).is_some())
+    }
     fn probe(&self, q: Point) -> Option<f32> {
         if self.mini || self.edit {
             return None;
@@ -594,7 +702,8 @@ impl App {
     }
 
     fn stale(&self) -> bool {
-        !self.paused
+        self.replay.is_none()
+            && !self.paused
             && self.received.elapsed() > self.interval.saturating_mul(3).max(Duration::from_secs(3))
     }
     fn rows_at(&self, at: u64) -> Vec<usize> {
@@ -624,8 +733,33 @@ impl App {
         });
         rows
     }
+    fn sampling(&self) -> Subscription<Msg> {
+        use iced::futures::{stream, StreamExt};
+        if self.replay.is_some() {
+            return Subscription::none();
+        }
+        let (interval, gpu, origin) = (self.interval, self.gpu_enabled, self.origin);
+        let buffer = self.log.buffer.clone();
+        // Construct the collector only when iced starts a new subscription.
+        #[cfg(target_os = "linux")]
+        let containers = self.containers.clone();
+        let input = stream::once(async move {
+            live::stream(
+                interval,
+                gpu,
+                origin,
+                buffer,
+                #[cfg(target_os = "linux")]
+                containers,
+            )
+        })
+        .flatten();
+        Subscription::run_with_id(("samples", interval, gpu, origin), input).map(Msg::Reading)
+    }
     fn subscription(&self) -> Subscription<Msg> {
         Subscription::batch([
+            self.sampling(),
+            self.companion.subscription(),
             iced::time::every(Duration::from_secs(1)).map(|_| Msg::Check),
             window::resize_events().map(|(_, size)| Msg::Resize(size)),
             if self.tween.is_some() {
@@ -633,7 +767,11 @@ impl App {
             } else {
                 Subscription::none()
             },
-            keyboard::on_key_press(|k, _| Some(Msg::Key(k))),
+            if self.lan.open {
+                iced::event::listen_with(machines::keypress)
+            } else {
+                keyboard::on_key_press(tools::keypress)
+            },
         ])
     }
     fn view(&self) -> Element<'_, Msg> {
@@ -649,28 +787,83 @@ impl App {
         ) {
             self.dirty = Some(Instant::now());
         }
-        if self.log.data.is_empty() && !matches!(msg, Msg::Reading(_) | Msg::Resize(_) | Msg::Check)
+        if matches!(msg, Msg::Key(_) | Msg::Down(_)) {
+            self.copied = None;
+        }
+        self.cancel_hidden_confirmation(&msg);
+        if let Some(task) = self.network_input(&msg) {
+            return task;
+        }
+        if self.log.data.is_empty()
+            && !matches!(
+                msg,
+                Msg::Reading(_)
+                    | Msg::Resize(_)
+                    | Msg::Check
+                    | Msg::Tray(_)
+                    | Msg::Delivered(_)
+                    | Msg::Lan(_)
+            )
         {
             return Task::none();
         }
+        if let Some(task) = self.tool_input(&msg) {
+            return task;
+        }
         match msg {
+            Msg::Lan(event) => self.network_event(event),
+            Msg::Tray(action) => return self.tray_action(action),
+            Msg::Delivered(result) => {
+                if let Some(delivered) = result {
+                    self.companion.delivery_failed = !delivered;
+                }
+            }
             Msg::Check => {
+                self.refresh_tray();
                 if self
                     .dirty
                     .is_some_and(|t| t.elapsed() > Duration::from_millis(400))
                 {
                     self.save();
                 }
+                return self.network_tick();
             }
+            Msg::FileDone(result) => self.file_done(result),
             Msg::Reading(sample) => {
+                if self.replay.is_some()
+                    || self.resume_after.is_some_and(|ms| sample.ms < ms)
+                    || self.log.data.back().is_some_and(|s| s.ms >= sample.ms)
+                {
+                    return Task::none();
+                }
                 self.received = Instant::now();
+                self.network_local(&sample);
                 if !self.paused {
-                    if !self.log.data.is_empty() && self.motion && self.hold.is_none() {
+                    if !self.log.data.is_empty()
+                        && self.motion
+                        && self.hold.is_none()
+                        && !self.lan.open
+                    {
                         self.tween = Some(Instant::now());
                     }
+                    let previous = self.log.active;
                     self.log.push(sample, self.selected);
+                    let notice = self.new_notice(previous);
+                    if let Some(sample) = self.log.data.back() {
+                        self.watches.update(sample);
+                        if let Some(tool) = &mut self.tool {
+                            tool.update_processes(sample, &self.watches);
+                        }
+                    }
+                    self.resume_after = None;
+                    if self.anchor.is_some_and(|p| p < self.log.first()) {
+                        self.anchor = None;
+                    }
                     if self.hold.is_some_and(|v| v.0 < self.log.first()) {
                         self.seek(self.log.first());
+                    }
+                    if let Some(n) = notice {
+                        return self.dispatch(n);
                     }
                 }
             }
@@ -681,14 +874,25 @@ impl App {
                         self.mini_size = size;
                     } else {
                         self.full_size = size;
+                        if self.lan.open {
+                            self.lan.clamp(self.size());
+                        }
                     }
                 }
             }
             Msg::Wheel(q, n) => {
                 if !self.mini && !self.edit {
-                    if self.processes().contains(q) && self.detail.is_none() {
-                        let max = self.rows_at(self.held()).len().saturating_sub(self.page());
-                        self.offset = self.offset.saturating_add_signed(n as isize).min(max);
+                    if self.processes().contains(q)
+                        && self.detail.is_none()
+                        && self.drawer().is_none()
+                    {
+                        let rows = self.rows_at(self.held());
+                        let max = rows.len().saturating_sub(self.page());
+                        self.offset = self
+                            .row_start(&rows, self.held())
+                            .saturating_add_signed(n as isize)
+                            .min(max);
+                        self.keyboard_row = false;
                     } else if let Some(Drag::Tile(slot)) = self.hit(q) {
                         match self.tiles[slot] {
                             0 => {
@@ -720,6 +924,7 @@ impl App {
             Msg::Recorder => {
                 if !self.mini {
                     self.recorder = !self.recorder;
+                    self.marker = None;
                     self.edit = false;
                     self.drag = None;
                 }
@@ -744,9 +949,11 @@ impl App {
                 });
             }
             Msg::Toggle => {
+                self.tool = None;
                 let restore_border = self.floating;
                 self.floating = false;
                 self.mini = !self.mini;
+                self.marker = None;
                 self.filter = None;
                 self.edit = false;
                 self.drag = None;
@@ -792,20 +999,38 @@ impl App {
                     });
                 }
             }
-            Msg::Pause => self.paused = !self.paused,
+            Msg::Pause if self.replay.is_some() => {
+                if self.mini {
+                    self.exit_archive()
+                } else {
+                    self.library_open()
+                }
+            }
+            Msg::Pause => {
+                self.companion.cancel();
+                self.paused = !self.paused;
+                self.log.interrupt();
+                self.ending.stage = end::Stage::Idle;
+            }
             Msg::Arrange => {
+                self.layout_focus = None;
+                self.tool = None;
                 self.detail = None;
                 self.edit = !self.edit;
+                self.marker = None;
                 self.drag = None;
                 self.filter = None
             }
             Msg::Reset => {
+                self.layout_focus = None;
                 self.split = SPLIT;
                 self.tiles = [0, 1, 2, 3];
                 self.cards = [0, 1, 2]
             }
             Msg::Down(q) => {
+                self.layout_focus = None;
                 self.suppress_hover = false;
+                self.preview_history = false;
                 if self.mini {
                     if q.y < 48. {
                         if q.x > 336. {
@@ -828,7 +1053,7 @@ impl App {
                         return self.update(Msg::Float);
                     }
                     if now_button().contains(q) {
-                        self.hold = None;
+                        self.exit_archive();
                     } else if q.x <= 165. && self.floating {
                         return window::get_latest().and_then(window::drag);
                     } else if q.x > 1204. {
@@ -838,15 +1063,17 @@ impl App {
                     } else if q.x > 954. {
                         return self.update(if self.edit { Msg::Reset } else { Msg::Pause });
                     }
-                } else if self.recorder && q.y >= HEIGHT + self.extra_y() - 6. {
+                } else if self.recorder && !self.edit && q.y >= HEIGHT + self.extra_y() - 6. {
                     self.recorder_down(q);
                 } else if self.edit || self.hit(q) == Some(Drag::Rail) {
                     self.drag = self.hit(q)
                 } else if self.probe(q).is_some() {
                     let v = self.snapshot(Some(q));
+                    self.seek(v.at);
                     self.hold = Some((v.at, v.end));
                     self.suppress_hover = true;
                 } else if let Some(Drag::Card(slot)) = self.hit(q) {
+                    self.marker = None;
                     let i = self.cards[slot];
                     self.detail = if self.detail == Some(i) {
                         None
@@ -856,6 +1083,7 @@ impl App {
                     self.filter = None;
                 } else if let Some(Drag::Tile(slot)) = self.hit(q) {
                     if self.tiles[slot] == 2 {
+                        self.marker = None;
                         self.detail = if self.detail == Some(3) {
                             None
                         } else {
@@ -863,15 +1091,32 @@ impl App {
                         };
                         self.filter = None;
                     }
+                } else if let Some(e) = self.drawer() {
+                    if let Some(index) = self.drawer_hit(q, e) {
+                        if let Some(row) = e.rows.get(index) {
+                            self.select((self.selected != Some(row.key)).then_some(row.key));
+                        } else if index == 5 {
+                            self.marker = None;
+                        }
+                    }
                 } else if self.detail.is_some() {
-                    if self.close_tab().contains(q) {
+                    if self
+                        .device_button()
+                        .is_some_and(|button| button.contains(q))
+                    {
+                        self.next_device();
+                    } else if self.close_tab().contains(q) {
                         self.detail = None;
                     } else if let Some(i) = (0..4).find(|&i| self.tab(i).contains(q)) {
                         self.detail = Some(i);
                     }
                 } else if self.processes().contains(q) {
                     let cols = self.columns();
-                    if self.search().contains(q) {
+                    if self.end_target().is_some() && self.end_bar().contains(q) {
+                        self.end_bar_down(q);
+                    } else if self.inspector_button().is_some_and(|b| b.contains(q)) {
+                        self.open_processes(inspector::Tab::Inspect);
+                    } else if self.search().contains(q) {
                         self.filter.get_or_insert(String::new());
                     } else if (ROW_TOP - 34. ..ROW_TOP).contains(&q.y) && q.x < cols[3] + 16. {
                         let j = if q.x < cols[1] - 76. {
@@ -883,22 +1128,34 @@ impl App {
                         } else {
                             3
                         };
-                        self.desc = if j == self.sort { !self.desc } else { j != 0 };
-                        self.sort = j;
-                        self.offset = 0;
+                        self.sort_column(j);
                     } else if q.y >= ROW_TOP {
                         let pid = self
                             .display_rows(self.held())
                             .get(((q.y - ROW_TOP) / ROW_H) as usize)
                             .map(|i| self.log.get(self.held()).tasks[*i].key);
-                        self.selected = if self.selected == pid { None } else { pid };
+                        if let Some(key) = pid.filter(|_| self.filter.is_some()) {
+                            self.accept_filter(key);
+                        } else {
+                            self.select(if self.selected == pid { None } else { pid });
+                        }
                     }
                 }
             }
+            Msg::Leave => {
+                self.preview_history = false;
+            }
             Msg::Move(q) => {
                 self.suppress_hover = false;
+                self.preview_history = self.previews_history(q);
+                if self.preview_history && self.ending.stage == end::Stage::Confirm {
+                    self.ending.stage = end::Stage::Idle;
+                }
                 if self.drag == Some(Drag::Time) {
-                    self.seek(self.strip_time(q));
+                    let at = self.strip_time(q);
+                    if at != self.held() {
+                        self.seek(at);
+                    }
                 }
                 if self.drag == Some(Drag::Rail) {
                     self.split = (q.x - self.extra() * 0.16).clamp(MIN_SPLIT, MAX_SPLIT)
@@ -910,6 +1167,14 @@ impl App {
                 (Some(Drag::Tile(a)), Some(Drag::Tile(b))) => self.tiles.swap(a, b),
                 _ => {}
             },
+            Msg::Key(k) if self.navigate(k.as_ref()) => {}
+            Msg::Key(keyboard::Key::Named(keyboard::key::Named::F2))
+                if !self.mini && !self.edit && self.filter.is_none() =>
+            {
+                self.copied = Some((Instant::now(), self.log.get(self.held()).time.clone()));
+                self.ending.stage = end::Stage::Idle;
+                return iced::clipboard::write(self.summary_text());
+            }
             Msg::Key(k) => match k.as_ref() {
                 keyboard::Key::Named(keyboard::key::Named::Space) if self.filter.is_some() => {
                     if let Some(q) = self.filter.as_mut().filter(|q| q.len() < 18) {
@@ -918,23 +1183,28 @@ impl App {
                 }
                 keyboard::Key::Named(keyboard::key::Named::Escape) => {
                     self.drag = None;
-                    if self.filter.is_some() {
+                    if self.end_target().is_some() && self.ending.stage == end::Stage::Confirm {
+                        self.ending.stage = end::Stage::Idle;
+                    } else if self.filter.is_some() {
                         self.filter = None;
+                    } else if self.drawer().is_some() {
+                        self.marker = None;
                     } else if self.edit {
                         self.edit = false
                     } else if self.detail.is_some() {
                         self.detail = None;
                     } else if self.selected.is_some() {
-                        self.selected = None;
+                        self.select(None);
                     } else if self.hold.is_some() {
-                        self.hold = None;
-                        self.suppress_hover = true;
+                        self.return_live();
                     } else if self.recorder {
                         return self.update(Msg::Recorder);
                     } else if self.floating {
                         return self.update(Msg::Float);
                     }
                 }
+                keyboard::Key::Named(keyboard::key::Named::ArrowDown) => self.step_change(true),
+                keyboard::Key::Named(keyboard::key::Named::ArrowUp) => self.step_change(false),
                 keyboard::Key::Named(keyboard::key::Named::ArrowLeft) if self.filter.is_none() => {
                     self.suppress_hover = true;
                     self.seek(self.log.step(self.held(), false))
@@ -942,18 +1212,26 @@ impl App {
                 keyboard::Key::Named(keyboard::key::Named::ArrowRight) if self.filter.is_none() => {
                     self.suppress_hover = true;
                     if self.log.step(self.held(), true) >= self.log.last() {
-                        self.hold = None
+                        self.return_live()
                     } else {
                         self.seek(self.log.step(self.held(), true))
                     }
                 }
-                keyboard::Key::Named(keyboard::key::Named::Backspace) => {
+                keyboard::Key::Named(keyboard::key::Named::Delete) if self.filter.is_none() => {
+                    self.request_end()
+                }
+                keyboard::Key::Named(keyboard::key::Named::Enter) => self.confirm_end(),
+                keyboard::Key::Named(
+                    keyboard::key::Named::Backspace | keyboard::key::Named::Delete,
+                ) => {
                     if let Some(s) = &mut self.filter {
                         self.offset = 0;
                         s.pop();
                     }
                 }
-                keyboard::Key::Named(keyboard::key::Named::Space) if self.filter.is_none() => {
+                keyboard::Key::Named(keyboard::key::Named::Space)
+                    if self.filter.is_none() && self.replay.is_none() =>
+                {
                     return self.update(Msg::Pause)
                 }
                 keyboard::Key::Character(s) => {
@@ -966,10 +1244,18 @@ impl App {
                         match s {
                             "r" if !self.mini => return self.update(Msg::Recorder),
                             "f" => return self.update(Msg::Float),
-                            "l" => {
-                                self.hold = None;
-                                self.suppress_hover = true;
+                            "l" => self.exit_archive(),
+                            "i" | "g" | "j" | "w" if !self.mini && !self.edit => {
+                                self.open_processes(match s {
+                                    "g" => inspector::Tab::Groups,
+                                    "j" => inspector::Tab::Ranked,
+                                    "w" => inspector::Tab::Watches,
+                                    _ => inspector::Tab::Inspect,
+                                });
                             }
+                            "o" if !self.mini && !self.edit => self.library_open(),
+                            "b" if !self.mini && !self.edit => self.mark_time(),
+                            "d" if !self.mini && !self.edit => self.compare_time(),
                             "t" => self.translucent = !self.translucent,
                             "a" => {
                                 self.motion = !self.motion;
@@ -984,14 +1270,18 @@ impl App {
                                 self.event(true)
                             }
                             "1" | "2" | "3" | "4" if !self.mini && !self.edit => {
+                                self.marker = None;
                                 self.detail = Some((s.as_bytes()[0] - b'1') as usize)
                             }
+                            "u" if !self.mini && !self.edit => self.next_device(),
+                            "k" => self.request_end(),
                             "m" => return self.update(Msg::Toggle),
                             "p" => return self.update(Msg::Pin),
                             "e" if !self.mini => return self.update(Msg::Arrange),
                             "/" if !self.mini => {
                                 self.detail = None;
                                 self.edit = false;
+                                self.marker = None;
                                 self.filter = Some(String::new());
                             }
                             _ => {}
@@ -1033,10 +1323,15 @@ impl canvas::Program<Msg> for App {
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 Some(Msg::Up(q))
             }
+            canvas::Event::Mouse(mouse::Event::CursorLeft) if self.preview_history => {
+                Some(Msg::Leave)
+            }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. })
-                if self.drag.is_some() || self.suppress_hover =>
+                if self.drag.is_some()
+                    || self.suppress_hover
+                    || q.is_some_and(|pt| self.preview_history != self.previews_history(pt)) =>
             {
-                q.map(Msg::Move)
+                Some(q.map_or(Msg::Leave, Msg::Move))
             }
             _ => None,
         };
@@ -1055,8 +1350,24 @@ impl canvas::Program<Msg> for App {
             return I::default();
         };
         let q = self.map_point(q);
+        if self.lan.open {
+            return self.lan.pointer(q, self.size());
+        }
         if self.mini {
             return if q.y < 48. && q.x > 151. {
+                I::Pointer
+            } else {
+                I::default()
+            };
+        }
+        if !self.edit && tools::help_button().contains(p(q.x - self.extra(), q.y)) {
+            return I::Pointer;
+        }
+        if self.inspector_button().is_some_and(|b| b.contains(q)) {
+            return I::Pointer;
+        }
+        if self.tool.is_some() {
+            return if self.tool_pointer(q) {
                 I::Pointer
             } else {
                 I::default()
@@ -1071,6 +1382,15 @@ impl canvas::Program<Msg> for App {
         if self.edit && self.hit(q).is_some() {
             return I::Grab;
         }
+        if let Some(e) = self.drawer().filter(|_| self.processes().contains(q)) {
+            return if self.drawer_hit(q, e).is_some()
+                || tools::export_button(self.processes()).contains(q)
+            {
+                I::Pointer
+            } else {
+                I::default()
+            };
+        }
         if self.probe(q).is_some() {
             return I::Crosshair;
         }
@@ -1081,6 +1401,7 @@ impl canvas::Program<Msg> for App {
             && (matches!(self.hit(q), Some(Drag::Card(_)))
                 || matches!(self.hit(q),Some(Drag::Tile(i)) if self.tiles[i]==2))
             || self.recorder && q.y > HEIGHT + self.extra_y()
+            || self.device_button().is_some_and(|b| b.contains(q))
             || self.detail.is_some() && self.processes().contains(q) && q.y < TOP + 48.
         {
             return I::Pointer;
@@ -1104,6 +1425,7 @@ impl canvas::Program<Msg> for App {
         b: Rect,
         cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
+        let _palette = self.options.palette.activate();
         let mut f = Frame::new(renderer, b.size());
         let s = self.size();
         let z = self.scale();
@@ -1119,6 +1441,11 @@ impl canvas::Program<Msg> for App {
             // An extra tint behind the toolbar keeps its small labels legible.
             let height = if self.mini { 48. } else { TOP - 8. };
             f.fill_rectangle(Point::ORIGIN, Size::new(s.width, height), c(BACKDROP, 0.55));
+        }
+        if self.lan.open {
+            let hover = cursor.position_in(b).map(|q| self.map_point(q));
+            self.lan.draw(&mut f, s, &self.icon, hover);
+            return vec![f.into_geometry()];
         }
         if self.log.data.is_empty() {
             center(
@@ -1181,15 +1508,21 @@ impl canvas::Program<Msg> for App {
         if self.mini {
             self.compact(&mut f)
         } else {
-            let v = self.snapshot(cursor.position_in(b).map(|q| self.map_point(q)));
+            let hover = cursor.position_in(b).map(|q| self.map_point(q));
+            let v = self.snapshot(hover);
             self.top(&mut f, v);
             self.draw_gauges(&mut f, v);
             self.tiles(&mut f, v);
-            if let Some(i) = self.detail {
+            if let Some(tool) = &self.tool {
+                self.draw_tool(&mut f, tool);
+            } else if let Some(e) = self.drawer() {
+                self.draw_drawer(&mut f, e, hover);
+            } else if let Some(i) = self.detail {
                 self.details(&mut f, v, i)
             } else {
                 self.table(&mut f, v);
             }
+            self.draw_layout_focus(&mut f);
             if self.recorder {
                 self.recorder_panel(&mut f, v);
             }
@@ -1224,10 +1557,15 @@ fn platform_specific_window_settings() -> window::settings::PlatformSpecific {
 }
 
 pub fn run(runtime: &RuntimeOptions, cli: &Cli) -> iced::Result {
-    let app = App::new(runtime, cli);
+    let mut app = App::new(runtime, cli);
+    if let Some(path) = &cli.replay {
+        let recording = archive::Recording::load(path).unwrap_or_else(|err| {
+            eprintln!("Could not open recording {}: {err}", path.display());
+            std::process::exit(1)
+        });
+        app.enter_archive(path, recording, true);
+    }
     let size = app.viewport;
-    let interval = app.interval;
-    let gpu = runtime.gpu_allowed;
     iced::application("RustTop", App::update, App::view)
         .subscription(App::subscription)
         .theme(|_| Theme::Dark)
@@ -1250,5 +1588,5 @@ pub fn run(runtime: &RuntimeOptions, cli: &Cli) -> iced::Result {
             .ok(),
             ..Default::default()
         })
-        .run_with(move || (app, Task::run(live::stream(interval, gpu), Msg::Reading)))
+        .run_with(move || (app, Task::none()))
 }

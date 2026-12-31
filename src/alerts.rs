@@ -39,8 +39,64 @@ struct AlertCandidate {
     severity: AlertSeverity,
 }
 
+pub(crate) fn load_thresholds(config: &AlertConfig) -> [f32; 2] {
+    [config.cpu_percent, config.memory_percent]
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct LoadState {
+    pub onset: Option<u64>,
+    pub bookmark: bool,
+    pub active: bool,
+}
+
+/// CPU and memory share the same elapsed-time rules across both samplers.
+/// A bookmark is a single edge. A sustained alert lasts until recovery.
+#[derive(Debug, Default)]
+pub(crate) struct LoadTracker {
+    last: Option<u64>,
+    onset: [Option<u64>; 2],
+}
+
+impl LoadTracker {
+    pub fn observe(
+        &mut self,
+        ms: u64,
+        max_gap: u64,
+        cpu: f32,
+        ram: f32,
+        config: &AlertConfig,
+    ) -> [LoadState; 2] {
+        let previous = self.last.unwrap_or(ms);
+        if self.last.is_some_and(|last| ms <= last) {
+            return [LoadState::default(); 2];
+        }
+        if ms - previous > max_gap {
+            self.onset = [None; 2];
+        }
+        self.last = Some(ms);
+        let thresholds = load_thresholds(config);
+        [0, 1].map(|i| {
+            let value = [cpu, ram][i];
+            if !value.is_finite() || !thresholds[i].is_finite() || value < thresholds[i] {
+                self.onset[i] = None;
+                return LoadState::default();
+            }
+            let start = *self.onset[i].get_or_insert(ms);
+            let elapsed = ms - start;
+            LoadState {
+                onset: Some(start),
+                bookmark: elapsed >= 2_000 && previous.saturating_sub(start) < 2_000,
+                active: config.enabled && elapsed / 1_000 >= config.min_duration_seconds,
+            }
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct AlertEngine {
+    origin: Option<Instant>,
+    loads: LoadTracker,
     first_seen: HashMap<String, Instant>,
 }
 
@@ -54,14 +110,41 @@ impl AlertEngine {
         metrics: &SystemMetrics,
         config: &AlertConfig,
         now: Instant,
+        interval_ms: u64,
     ) -> Vec<Alert> {
         if !config.enabled {
-            self.first_seen.clear();
+            *self = Self::default();
             return Vec::new();
         }
 
-        let candidates = alert_candidates(metrics, config);
-        self.promote_candidates(candidates, config.min_duration_seconds, now)
+        let ms = now
+            .duration_since(*self.origin.get_or_insert(now))
+            .as_millis() as u64;
+        let values = [metrics.cpu.global_usage, metrics.memory.mem_usage_percent];
+        let thresholds = load_thresholds(config);
+        let loads = self
+            .loads
+            .observe(ms, interval_ms * 2 + 150, values[0], values[1], config);
+        let mut alerts = Vec::new();
+        for (i, state) in loads.iter().enumerate() {
+            if let Some(start) = state.onset.filter(|_| state.active) {
+                alerts.push(Alert {
+                    key: ["cpu", "memory"][i].into(),
+                    label: ["CPU", "Memory"][i].into(),
+                    value: values[i],
+                    threshold: thresholds[i],
+                    unit: AlertUnit::Percent,
+                    severity: severity_for_percent(values[i], thresholds[i]),
+                    active_seconds: (ms - start) / 1000,
+                });
+            }
+        }
+        alerts.extend(self.promote_candidates(
+            alert_candidates(metrics, config),
+            config.min_duration_seconds,
+            now,
+        ));
+        alerts
     }
 
     fn promote_candidates(
@@ -103,20 +186,6 @@ fn alert_candidates(metrics: &SystemMetrics, config: &AlertConfig) -> Vec<AlertC
     let mut alerts = Vec::new();
     push_percent_candidate(
         &mut alerts,
-        "cpu",
-        "CPU",
-        metrics.cpu.global_usage,
-        config.cpu_percent,
-    );
-    push_percent_candidate(
-        &mut alerts,
-        "memory",
-        "Memory",
-        metrics.memory.mem_usage_percent,
-        config.memory_percent,
-    );
-    push_percent_candidate(
-        &mut alerts,
         "swap",
         "Swap",
         metrics.memory.swap_usage_percent,
@@ -134,23 +203,7 @@ fn alert_candidates(metrics: &SystemMetrics, config: &AlertConfig) -> Vec<AlertC
     }
 
     for gpu in &metrics.gpu.devices {
-        if let Some(temp) = gpu.temperature_edge.or(gpu.temperature_junction) {
-            push_temperature_candidate(
-                &mut alerts,
-                &format!("gpu-temp:{}", gpu.name),
-                &format!("GPU {}", gpu.name),
-                temp,
-                config.gpu_temperature_c,
-                config.gpu_temperature_c + 10.0,
-            );
-        }
-        push_percent_candidate(
-            &mut alerts,
-            &format!("gpu-vram:{}", gpu.name),
-            &format!("GPU VRAM {}", gpu.name),
-            gpu.vram_usage_percent,
-            config.gpu_vram_percent,
-        );
+        device_alerts(&mut alerts, gpu, config);
     }
 
     for sensor in &metrics.sensors.components {
@@ -162,7 +215,7 @@ fn alert_candidates(metrics: &SystemMetrics, config: &AlertConfig) -> Vec<AlertC
             let warning_threshold = config.sensor_warm_c.min(critical_threshold);
             push_temperature_candidate(
                 &mut alerts,
-                &format!("sensor:{}", sensor.label),
+                &format!("sensor:{}", sensor.id),
                 &sensor.label,
                 temp,
                 warning_threshold,
@@ -193,6 +246,32 @@ fn alert_candidates(metrics: &SystemMetrics, config: &AlertConfig) -> Vec<AlertC
     }
 
     alerts
+}
+
+fn device_alerts(
+    alerts: &mut Vec<AlertCandidate>,
+    gpu: &crate::metrics::gpu::Gpu,
+    config: &AlertConfig,
+) {
+    if let Some(temp) = gpu.temp {
+        push_temperature_candidate(
+            alerts,
+            &format!("gpu-temp:{}", gpu.id),
+            &format!("GPU {} ({})", gpu.name, gpu.id),
+            temp,
+            config.gpu_temperature_c,
+            config.gpu_temperature_c + 10.,
+        );
+    }
+    if let Some((used, total)) = gpu.vram.filter(|(_, t)| *t != 0) {
+        push_percent_candidate(
+            alerts,
+            &format!("gpu-vram:{}", gpu.id),
+            &format!("GPU VRAM {} ({})", gpu.name, gpu.id),
+            used as f32 * 100. / total as f32,
+            config.gpu_vram_percent,
+        );
+    }
 }
 
 fn push_percent_candidate(
@@ -315,4 +394,108 @@ mod tests {
             .promote_candidates(candidate(), 10, start + Duration::from_secs(12))
             .is_empty());
     }
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+    use crate::metrics::process::SortField;
+    use std::time::Duration;
+
+    #[test]
+    fn sustained_alerts_and_bookmarks_have_independent_clocks() {
+        let mut tracker = LoadTracker::default();
+        let mut config = AlertConfig {
+            cpu_percent: 85.,
+            memory_percent: 95.,
+            min_duration_seconds: 1,
+            ..Default::default()
+        };
+        for ms in (1000..=3500).step_by(500) {
+            let [cpu, ram] = tracker.observe(ms, 1150, 85., 94., &config);
+            assert_eq!(cpu.active, ms >= 2000);
+            assert_eq!(cpu.bookmark, ms == 3000);
+            assert_eq!(ram.onset, None);
+        }
+        let missing = tracker.observe(4000, 1150, f32::NAN, 0., &config);
+        assert_eq!(missing[0].onset, None);
+        config.enabled = false;
+        for ms in (4500..=7000).step_by(500) {
+            let [cpu, ram] = tracker.observe(ms, 1150, 85., 95., &config);
+            assert!(!cpu.active && !ram.active);
+            assert_eq!([cpu.bookmark, ram.bookmark], [ms == 6500; 2]);
+        }
+    }
+
+    #[test]
+    fn duplicate_and_old_samples_cannot_restart_an_episode() {
+        let c = AlertConfig::default();
+        let mut t = LoadTracker::default();
+        t.observe(0, 1000, 95., 0., &c);
+        t.observe(1000, 1000, 95., 0., &c);
+        for ms in [1000, 999] {
+            t.observe(ms, 1000, 0., 95., &c);
+        }
+        let [cpu, ram] = t.observe(2000, 1000, 95., 95., &c);
+        assert_eq!(cpu.onset, Some(0));
+        assert!(cpu.bookmark);
+        assert_eq!(ram.onset, Some(2000));
+        let [cpu, _] = t.observe(3001, 1000, 95., 95., &c);
+        assert_eq!(cpu.onset, Some(3001));
+        assert!(!cpu.bookmark);
+    }
+
+    #[test]
+    fn api_load_alerts_keep_json_shape_and_restart_after_gap() {
+        let mut metrics = SystemMetrics::new(false, SortField::Cpu, false);
+        metrics.cpu.global_usage = 94.;
+        metrics.memory.mem_usage_percent = 96.;
+        let start = Instant::now();
+        let config = AlertConfig::default();
+        let mut engine = AlertEngine::new();
+        for ms in (0..=10_000).step_by(500) {
+            let alerts = engine.evaluate(&metrics, &config, start + Duration::from_millis(ms), 500);
+            let loads: Vec<_> = alerts
+                .iter()
+                .filter(|a| matches!(a.key.as_str(), "cpu" | "memory"))
+                .collect();
+            if ms < 10_000 {
+                assert!(loads.is_empty());
+                continue;
+            }
+            assert_eq!(loads.len(), 2);
+            assert_eq!(
+                serde_json::to_value(loads[0]).unwrap(),
+                serde_json::json!({
+                    "key":"cpu","label":"CPU","value":94.0,"threshold":90.0,
+                    "unit":"Percent","severity":"Warning","active_seconds":10
+                })
+            );
+            assert_eq!(loads[1].key, "memory");
+        }
+        let after_gap = engine.evaluate(&metrics, &config, start + Duration::from_secs(15), 500);
+        assert!(!after_gap
+            .iter()
+            .any(|a| matches!(a.key.as_str(), "cpu" | "memory")));
+    }
+}
+
+#[test]
+fn identical_gpu_models_have_independent_alerts_and_missing_vram_is_not_zero() {
+    let mut candidates = vec![];
+    let config = AlertConfig {
+        gpu_vram_percent: 0.,
+        ..Default::default()
+    };
+    for id in ["pci:a", "pci:b"] {
+        let gpu = crate::metrics::gpu::Gpu {
+            id: id.into(),
+            name: "Twin".into(),
+            temp: Some(95.),
+            ..Default::default()
+        };
+        device_alerts(&mut candidates, &gpu, &config);
+    }
+    assert_eq!(candidates.len(), 2);
+    assert_ne!(candidates[0].key, candidates[1].key);
 }
