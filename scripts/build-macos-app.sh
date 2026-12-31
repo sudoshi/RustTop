@@ -9,7 +9,8 @@
 #   RUSTTOP_UNIVERSAL=1        Build x86_64 + arm64 (needs both Rust targets)
 #   RUSTTOP_SIGN_IDENTITY=...  Developer ID Application fingerprint (overrides local .cer)
 #                              Use - for a test app in target/adhoc and an -adhoc.dmg
-#   RUSTTOP_PACKAGE_DMG=1      Create dist/RustTop-<version>-macos.dmg
+#   RUSTTOP_PACKAGE_DMG=1      Create a DMG in dist. Only a notarized image
+#                              uses the distribution filename without a suffix.
 #   RUSTTOP_NOTARIZE=1         Notarize and staple the app and any requested DMG
 #   RUSTTOP_NOTARY_PROFILE=... notarytool keychain profile; when unset, the asc
 #                              CLI and its stored API key are used
@@ -44,15 +45,21 @@ if [[ "$SIGN_IDENTITY" == "-" ]]; then
     fi
     TIMESTAMP=--timestamp=none
     APP_DIR="${RUSTTOP_APP_DIR:-$REPO/target/adhoc}"
-    DMG_NAME="$APP_NAME-$VERSION-macos-adhoc.dmg"
-    if [[ "$PACKAGE_DMG" == 1 ]]; then
-        for output in "$DIST_DIR/$DMG_NAME" "$DIST_DIR/$DMG_NAME.sha256"; do
-            if [[ -e "$output" || -L "$output" ]]; then
-                echo "error: refusing to replace $output" >&2
-                exit 1
-            fi
-        done
-    fi
+fi
+if [[ "$PACKAGE_DMG" == 1 && "$NOTARIZE" != 1 ]]; then
+    case "$SIGN_IDENTITY" in
+        -) suffix=adhoc ;;
+        "") suffix=unsigned ;;
+        *) suffix=unnotarized ;;
+    esac
+    APP_DIR="${RUSTTOP_APP_DIR:-$REPO/target/$suffix}"
+    DMG_NAME="$APP_NAME-$VERSION-macos-$suffix.dmg"
+    for output in "$DIST_DIR/$DMG_NAME" "$DIST_DIR/$DMG_NAME.sha256"; do
+        if [[ -e "$output" || -L "$output" ]]; then
+            echo "error: refusing to replace $output" >&2
+            exit 1
+        fi
+    done
 fi
 APP="$APP_DIR/$APP_NAME.app"
 CONTENTS="$APP/Contents"
@@ -231,7 +238,7 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
         notarize_and_staple "$DMG"
         "$SCRIPT_DIR/verify-macos-release.sh" "$DMG" "$VERSION"
     fi
-    if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    if [[ "$NOTARIZE" != 1 ]]; then
         mv -n "$DMG" "$DIST_DIR/"
         test ! -e "$DMG"
         (set -C; cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > "$DMG_NAME.sha256")
