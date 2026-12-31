@@ -2,7 +2,7 @@
 
 ## Recorder overhead on Intel macOS
 
-The 1.0 recorder at `1763570` retained 7,201 readings and 630,280 process rows in a full one-hour window. After ten more simulated minutes, resident memory was **96.6 MiB** in the steady case and **94.4 MiB** with frequent CPU and RAM spikes. Each workload accepted all 8,401 inputs. These figures cover the test process and its recorder. They exclude the native collector, a visible window and any file being opened or saved.
+The 1.0 recorder at `bf875f5` retained 7,201 readings and 630,280 process rows in a full one-hour window. After ten more simulated minutes, resident memory was **95.5 MiB** in the steady case and **96.6 MiB** with frequent CPU and RAM spikes. Each workload accepted all 8,401 inputs. These figures cover the test process and its recorder. They exclude the native collector, a visible window and any file being opened or saved.
 
 The reference machine was an Intel Mac with 20 logical processors running macOS 26.4.1 and Rust 1.97.1. The 0.4.1 reference includes the end-process change at `ec7d822`. Each value is the median of three runs in fresh processes, built in release mode. Times are milliseconds and resident size is in MiB. The [test driver](../src/dashboard/benchmark.rs) applies the same workload to each version, using that version’s process list allocation strategy.
 
@@ -10,10 +10,10 @@ The reference machine was an Intel Mac with 20 logical processors running macOS 
 | --- | --- | --- | --- |
 | 0.4.1 steady | 11.8 / 213.3 / 232.3 | 0.029 / 0.304 | 0.931 / 2.116 |
 | 0.5.0 steady | 11.8 / 218.6 / 231.0 | 0.030 / 0.328 | 0.707 / 1.716 |
-| 1.0.0 steady | 13.1 / 95.8 / 96.6 | 0.043 / 0.073 | 0.702 / 0.982 |
+| 1.0.0 steady | 13.0 / 95.1 / 95.5 | 0.043 / 0.072 | 0.700 / 0.984 |
 | 0.4.1 frequent spikes | 11.5 / 205.5 / 224.9 | 0.030 / 0.318 | 2.320 / 4.389 |
 | 0.5.0 frequent spikes | 11.9 / 220.2 / 228.9 | 0.029 / 1.261 | 2.079 / 5.779 |
-| 1.0.0 frequent spikes | 12.7 / 93.6 / 94.4 | 0.043 / 1.605 | 1.984 / 2.598 |
+| 1.0.0 frequent spikes | 13.1 / 95.8 / 96.6 | 0.042 / 1.438 | 1.992 / 2.677 |
 
 Capturing evidence increases the cost of the slowest updates during a spike. The one-hour overview keeps extrema in roughly 1,200 time buckets. Drawing the strip uses those summaries while detailed analysis still uses individual readings.
 
@@ -29,8 +29,8 @@ The Intel Mac collected 30 live samples per mode per run, at 500 ms intervals, w
 
 | GPU polling | Median processes | Initialization | Collection p50 | Collection p95 | Median of maxima | Overruns / gaps |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Off | 953 | 61 | 23.38 | 45.40 | 56.53 | 0 / 0 |
-| On, one GPU | 952 | 404 | 44.74 | 76.67 | 83.16 | 0 / 0 |
+| Off | 953 | 75 | 20.73 | 43.74 | 53.59 | 0 / 0 |
+| On, one GPU | 952 | 345 | 45.09 | 74.55 | 76.56 | 0 / 0 |
 
 An overrun means collection passed its next scheduled deadline. A gap means more than 1,150 ms between sample starts at this interval. Wall time includes blocking on OS commands. It cannot be converted directly to a percentage of CPU usage. The results depend on the machine, running processes, drivers and available counters.
 

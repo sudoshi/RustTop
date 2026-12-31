@@ -6,7 +6,7 @@ When a machine slows down, which processes changed most? RustTop keeps the live 
 
 ## Version checkpoints
 
-Each version has a separate development branch and a review by Claude and Agy. The next branch starts at the preceding reviewed commit. The links show the native tests of matching source snapshots on a temporary QA branch. These are local development checkpoints. Distribution through GitHub Releases is a separate step.
+Each version has a separate development branch and a review by Claude and Agy. The next branch starts at the preceding reviewed commit. The links show native tests of matching source snapshots on a temporary QA branch. Those links may expire. The [1.0 verification record](docs/1.0-verification.md) preserves test counts, measurements and limitations. These are local development checkpoints. Distribution through GitHub Releases is a separate step.
 
 | Version | Local branch | Tested code | Native checks |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ Each version has a separate development branch and a review by Claude and Agy. T
 | 0.7.0 | `feat/0.7.0-process-inspector` | `7fa230f` | [Inspector, grouping and watches](https://github.com/sudoshi/RustTop/actions/runs/53009648128) |
 | 0.8.0 | `feat/0.8.0-desktop` | `d5f34fb` | [Preferences and desktop integration](https://github.com/sudoshi/RustTop/actions/runs/53012925223) |
 | 0.9.0 | `feat/0.9.0-hardware` | `0e0dd67` | [Hardware, containers and build comparisons](https://github.com/sudoshi/RustTop/actions/runs/53017498126) |
-| 1.0.0 | `feat/1.0.0-stable` | `1763570` | [Keyboard access, text readings, memory and installers](https://github.com/sudoshi/RustTop/actions/runs/53025023881) |
+| 1.0.0 | `feat/1.0.0-stable` | `bf875f5` | [Keyboard access, text readings, memory and installers](https://github.com/sudoshi/RustTop/actions/runs/53027216180) |
 
 Read the [performance results](docs/recorder-performance.md) and [platform matrix](docs/platform-capability-matrix.md) for measured costs and limits. The milestones below retain the original acceptance criteria.
 
