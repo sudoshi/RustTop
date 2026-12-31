@@ -1,6 +1,6 @@
 # RustTop Flatpak Status
 
-**Draft only.** The 1.0 installation checks cover DEB, DMG and MSI. The Flatpak manifest predates the optional tray and notifications introduced in 0.8.
+**Draft only.** The 1.1 installation checks cover DEB, DMG and MSI. The Flatpak manifest predates the optional tray and notifications introduced in 0.8. LAN discovery and the background agent have no verified Flatpak integration. Use a native installation for systemd user startup.
 
 The repository includes `io.github.sudoshi.RustTop.yml`, but the Flatpak path is
 not complete until Rust crate sources are generated and the sandbox permissions

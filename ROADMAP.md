@@ -1,6 +1,6 @@
 # RustTop roadmap
 
-**Development through 1.0.0 · December 31, 2026** · [Capabilities](README.md) · [Verification](docs/1.0-verification.md) · [Long-term ideas](docs/plans/RUSTTOP-V2.0-PLAN.md)
+**Development through 1.1.0 · December 31, 2026** · [Capabilities](README.md) · [Verification](docs/1.1-verification.md) · [Long-term ideas](docs/plans/RUSTTOP-V2.0-PLAN.md)
 
 When a machine slows down, which processes changed most? RustTop keeps the live dashboard easy to scan and puts the evidence in the flight recorder. From 0.5 to 1.0 the work moved from explaining a spike to saving the session, following individual processes and verifying a desktop release across three operating systems.
 
@@ -17,8 +17,17 @@ Each version has a separate development branch and a review by Claude and Agy. T
 | 0.8.0 | `feat/0.8.0-desktop` | `d5f34fb` | [Preferences and desktop integration](https://github.com/sudoshi/RustTop/actions/runs/53012925223) |
 | 0.9.0 | `feat/0.9.0-hardware` | `0e0dd67` | [Hardware, containers and build comparisons](https://github.com/sudoshi/RustTop/actions/runs/53017498126) |
 | 1.0.0 | `feat/1.0.0-stable` | `bf875f5` | [Keyboard access, text readings, memory and installers](https://github.com/sudoshi/RustTop/actions/runs/53027216180) |
+| 1.1.0 | `feat/1.1.0-lan` | `235efe3` | [Paired LAN monitoring, startup and installers](https://github.com/sudoshi/RustTop/actions/runs/53047551359) |
 
 Read the [performance results](docs/recorder-performance.md) and [platform matrix](docs/platform-capability-matrix.md) for measured costs and limits. The milestones below retain the original acceptance criteria.
+
+## 1.1.0 · Compare machines on a trusted LAN
+
+**F3** opens a separate [Local network view](docs/lan.md) for this computer and up to 16 paired machines. The original dashboard remains the default. Compare RAM, CPU and GPU load, available pressure and temperature readings, the fullest drive and network rates. Switch between current readings and 60-second trends.
+
+The same binary provides an optional background agent. Enable sharing on each computer individually. Authorize viewers with one-time codes, revoke access independently and keep process control local. A separate, optional Windows service supports sharing before desktop sign-in.
+
+The [1.1 checks](docs/1.1-verification.md) cover pairing, isolation from local actions, reconnection, the 16-machine limit, private IPv4 discovery on a virtual link, sign-in settings and installer behavior. Physical LAN and end-user permission checks remain part of release preparation.
 
 ## Starting point before 0.5.0
 
@@ -65,8 +74,9 @@ Use one evaluation path for CPU and RAM with adapters for dashboard `Sample` and
 | 0.8 | **Everyday desktop use.** Preferences, saved layouts, accessible palettes, opt-in notifications with snooze, menu bar or tray and compact laptop battery status. | Verify one notification per episode, graceful fallback without tray or battery, and predictable window restore and quit on each OS. |
 | 0.9 | **Hardware and developer workflows.** Multi-GPU selection, Apple Silicon and Windows sensor coverage, then repeatable build comparisons and optional container grouping. | Distinguish identical devices with stable IDs, surface unavailable data honestly and measure collection cost. |
 | 1.0 | **Stable cross-platform release.** Accessibility, performance, installer verification and platform documentation. | Publish measured overhead, support matrix and verified installation results on Linux, macOS and Windows. |
+| 1.1 | **Read-only LAN monitoring.** Compare aggregate readings from paired computers. | Verify opt-in sharing, pairing and revocation, offline states, startup and installation on all three desktop platforms. Keep the original dashboard and remote process isolation intact. |
 
-After 1.0, evaluate read-only remote monitoring and a mobile companion, longer-term growth and baseline analysis, and optional Spaghetti interactions. Keep remote access opt-in and treat memory growth as a trend requiring investigation.
+Ideas for later evaluation include a mobile companion, longer-term growth and baseline analysis, and optional Spaghetti interactions. Keep remote access opt-in and treat memory growth as a trend requiring investigation.
 
 ## Review and design
 

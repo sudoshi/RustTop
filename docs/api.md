@@ -2,16 +2,18 @@
 
 RustTop's HTTP API is disabled by default. It runs in headless mode when explicitly enabled with `--api` or `[api].enabled = true`.
 
+For a dashboard of computers on your local network, use the [paired LAN agent](lan.md). It has its own port and per-viewer permissions. Opening `rust_top --lan` bypasses the API setting. Pairing never requires an HTTP token.
+
 ## Start
 
 ```bash
-rust_top --api --api-addr 127.0.0.1:9977 --api-token "$RUSTTOP_API_TOKEN"
+rust_top --api --api-addr 127.0.0.1:9977 --api-token="$RUSTTOP_API_TOKEN"
 ```
 
 All metric-bearing endpoints require a bearer token. Non-loopback binds are allowed only when a token is configured:
 
 ```bash
-rust_top --api --api-addr 0.0.0.0:9977 --api-token "$RUSTTOP_API_TOKEN"
+rust_top --api --api-addr 0.0.0.0:9977 --api-token="$RUSTTOP_API_TOKEN"
 curl -H "Authorization: Bearer $RUSTTOP_API_TOKEN" http://127.0.0.1:9977/api/v1/snapshot
 ```
 

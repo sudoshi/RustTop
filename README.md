@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/sudoshi/RustTop/releases">Downloads</a> &bull;
   <a href="#live-dashboard">Live dashboard</a> &bull;
+  <a href="#local-network">Local network</a> &bull;
   <a href="#features">Features</a> &bull;
   <a href="#installation">Installation</a> &bull;
   <a href="#building-from-source">Build</a> &bull;
@@ -22,13 +23,15 @@
 
 ![RustTop live dashboard showing CPU threads, load gauges, network traffic, processes, temperatures and storage](assets/screenshot.png)
 
+<p align="center"><sub>Screenshots show the 1.1.0 interface with synthetic readings.</sub></p>
+
 ## Overview
 
 RustTop is a desktop system monitor for Linux, macOS, and Windows. It pairs a GPU-accelerated `iced` interface with Rust-native collectors for CPU, memory, disk, network, process, GPU, battery, and sensor data.
 
 RustTop opens the live dashboard at 1,623 × 860 points on first launch, excluding the title bar. It remembers later resizes. CPU threads are on the left, CPU, RAM and GPU gauges sit above network activity in the middle, and processes, thermals and storage are on the right. Resize the window to scale text and charts together. Extra vertical space adds process rows. The gaps between panels are 20% transparent by default.
 
-This checkout targets **1.0.0**. See the [version checkpoints](ROADMAP.md), [platform guide](docs/platform-support.md) and [test results](docs/1.0-verification.md). The [published installers](#current-release) are for the earlier release described below.
+This checkout targets **1.1.0**. Press **F3** to [monitor several machines on your LAN](#local-network). See the [version checkpoints](ROADMAP.md), [platform guide](docs/platform-support.md) and [1.1 checks](docs/1.1-verification.md). The [published installers](#current-release) are for an earlier release.
 
 To investigate a spike, press `R` to show the recorder, then `[` to visit the latest event. A CPU or memory spike opens **What changed?** with the largest measured increases. **X** previews a shareable report. **L** takes you back to live readings.
 
@@ -42,6 +45,7 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 |---|---|
 | `?` or `F1` | Open keyboard help. `Tab` switches pages and `Esc` closes the current view. |
 | `F2` | Copy a plain-text reading from the full dashboard. |
+| `F3` or `--lan` | Open Local network. From Preferences, `F3` opens Sharing directly. |
 | `M` or `--mini` | Switch to Mini. Press `M` again to restore the full window size. |
 | `F` | Float the dashboard above other windows or pin Mini. |
 | `E` | Arrange panels, gauges and the CPU divider. Drag them or use `Tab` and the arrow keys. `Backspace` resets the layout. Press `E` again to finish. |
@@ -68,6 +72,14 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 
 The recorder starts with a 15-minute window and keeps the full process list for 90 seconds. Older samples keep up to 64 processes, including the selected process and a mix of CPU, memory, disk and network leaders where measured. The buffer remains in memory until you explicitly save a copy. Layout, window size, recorder duration, transparency and motion settings are saved beside the configuration file in `config.dashboard.json`.
 
+### Mini mode
+
+Press **M** or launch with `--mini` for the three gauges, their averages, network rates, storage, temperatures and the busiest process in a small window. **F** pins it above other windows.
+
+<p align="center">
+  <img src="docs/images/mini.png" width="438" alt="Mini mode with CPU, RAM and GPU gauges, averages, network rates, storage and temperatures">
+</p>
+
 ### Keyboard access and text readings
 
 Press **F2** to copy the live reading or a held sample. Click a chart or step with the arrows to hold a time first. Hover alone only previews it. For clipboard access, leave Mini, Arrange, text filtering and any open tools. The text includes the timestamp, CPU, memory, selected GPU load, available temperatures, battery, transfer rates and process count. It omits process names, PIDs, hardware IDs, mount points and interface names. A trimmed list or a gap is labeled.
@@ -77,6 +89,8 @@ For a terminal or text reader, run `rust_top --summary`. To read a recording wit
 The canvas does not expose individual controls to screen readers. The text summary covers aggregate readings. You can also enlarge the window, disable motion with **A**, or opt into higher contrast and labeled load bands in **Preferences**.
 
 ### What changed during a spike
+
+![Flight recorder held on a CPU spike, with What changed? listing the processes that grew and the new process that started](docs/images/recorder.png)
 
 Press **R** and hover over a CPU or RAM marker for a preview. Click the marker to see up to five processes with the largest measured increases. Click again to cycle through events at the same time. Choose a row to follow that process in the charts where readings are available. Press **L** to return to the latest sample. Process controls require live, unpaused readings.
 
@@ -124,6 +138,20 @@ Press **comma** in the full dashboard, or open **? → Preferences**. The **Orig
 
 Preferences save automatically beside the configuration file. A standalone `--replay` session leaves those files alone, disables the tray and never starts live monitoring.
 
+### Local network
+
+Watch this computer and up to 16 paired machines in one window. Sort by RAM, CPU, GPU, temperature, storage or network traffic. Press **T** in Machines for [60-second trends](docs/images/lan-trends.png). **F3** returns to the original dashboard.
+
+![Example LAN dashboard with five online computers and one offline, using synthetic readings](docs/images/lan-machines.png)
+
+The agent is part of RustTop 1.1. Sharing starts off. Install or build the same version on each computer.
+
+1. **On the computer to monitor**, open **F3 → Sharing**, check its name and select **Start sharing**. To run in the background across sign-ins, leave **Keep sharing after the window closes** on and enable **Start agent at sign-in**.
+2. Select **Create code**. On the viewing computer, open **F3 → Add machine**, choose the advertised computer or type its private IPv4 address, enter the six digits and select **Pair machine**. Each code is good for one pairing within two minutes.
+3. Repeat for other computers. Use **Access** to revoke a viewer or forget a machine. **Stop sharing** disconnects viewers and preserves pairings for next time.
+
+The viewer receives aggregate readings only. Process lists, files, remote commands and process actions stay out of LAN monitoring. Use it on a trusted network. The pairing and encryption have not had an independent security review. Stop sharing before you upgrade or uninstall. The [setup guide](docs/lan.md) covers firewall rules, startup options, the Windows service, terminal commands and removal.
+
 ### Hardware and developer tools
 
 Press **3** for GPU details, then **U** or **Next** to choose another adapter. The gauge, temperatures, history, averages and replay follow its ID. Cards with the same name stay separate. A missing counter appears as a dash. Press **1** for CPU details, including performance and efficiency core counts when macOS provides them. See [GPU and sensor coverage](docs/gpu-support-matrix.md) for device limits and [API changes](docs/api.md#gpu-and-sensor-fields) for nullable measurements.
@@ -143,7 +171,7 @@ RustTop runs the program after `--` directly and returns its exit code when avai
 
 ## Current Release
 
-The published release at the time of the 1.0 checks is [v0.4.1](https://github.com/sudoshi/RustTop/releases/tag/v0.4.1). To try the newer features, build this checkout from source. The 1.0 installer tests use disposable copies. No 1.0 download has been published.
+The latest published release at the time of the 1.1 checks is [v0.4.1](https://github.com/sudoshi/RustTop/releases/tag/v0.4.1). It predates LAN monitoring. [Build this checkout](#building-from-source) to try 1.1.0. The installer checks use disposable copies. There is no public 1.1 download yet.
 
 The dashboard keeps the 0.4.1 layout and colors by default. Existing configuration files still load. Settings for the retired Classic interface are ignored.
 
@@ -160,6 +188,7 @@ Choose a package for your platform on the [GitHub Releases page](https://github.
 - **Live gauges** - CPU, RAM and GPU load with color bands and optional animation.
 - **CPU threads** - Usage bars and recent history for every thread.
 - **Network** - Current and historical receive and transmit rates.
+- **Local network** - Compare paired computers with a read-only viewer and optional background agent.
 - **Processes** - Sort, filter, scroll, end a process or follow it through recorded samples.
 - **Thermals and storage** - Temperatures where the system exposes them, capacity and disk throughput.
 - **Flight recorder** - Inspect spikes, export evidence, reopen saved recordings and compare two samples.
@@ -227,7 +256,7 @@ cargo build --release --locked
 cargo install cargo-deb --locked --version 3.8.0
 cargo build --release --locked
 cargo deb --no-build
-sudo apt install ./target/debian/rust-top_1.0.0-1_amd64.deb
+sudo apt install ./target/debian/rust-top_1.1.0-1_amd64.deb
 ```
 
 ### Build A macOS App Bundle
@@ -248,6 +277,9 @@ Run `rust_top --help` for all options. If you built from source, use `./target/r
 ```bash
 # GUI
 rust_top
+
+# Open the LAN viewer. This leaves sharing off on a fresh installation.
+rust_top --lan
 
 # Custom config and refresh interval
 rust_top --config ./rusttop.toml --interval 500
@@ -272,7 +304,7 @@ rust_top --incident-bundle rusttop-incident
 
 # Set RUSTTOP_API_TOKEN to the same private value in both terminals.
 # In one terminal, start the local API.
-rust_top --api --api-addr 127.0.0.1:9977 --api-token "$RUSTTOP_API_TOKEN"
+rust_top --api --api-addr 127.0.0.1:9977 --api-token="$RUSTTOP_API_TOKEN"
 
 # In the other terminal, request a snapshot or metrics.
 curl -H "Authorization: Bearer $RUSTTOP_API_TOKEN" http://127.0.0.1:9977/api/v1/snapshot
@@ -339,8 +371,10 @@ src/
 ├── desktop.rs                 # Native tray and notification adapters
 ├── export.rs                  # JSON/CSV snapshots, JSONL history, incident bundles
 ├── main.rs                    # Entry point and mode selection
+├── lan/                       # Agent, pairing, discovery, aggregate readings and startup
 ├── dashboard/                 # The desktop interface
 │   ├── mod.rs                 # Window, state, input and layout
+│   ├── machines/              # LAN table, trends, sharing and viewer access
 │   ├── panels.rs              # Threads, network, thermals, storage and process panels
 │   ├── navigation.rs          # Keyboard control of rows and layout
 │   ├── summary.rs             # Clipboard and command-line text readings
@@ -390,6 +424,9 @@ src/
 | System info | `sysinfo` |
 | CLI | `clap` |
 | Config | `serde`, `serde_json`, `toml` |
+| LAN discovery | `mdns-sd` |
+| LAN pairing and encryption | `spake2`, `snow` |
+| Tray and notifications | `tray-icon`, `notify-rust` |
 | Time | `chrono` |
 | NVIDIA GPU | `nvml-wrapper`, dynamically loaded at runtime |
 | Linux AMD/Intel GPU | sysfs discovery and metrics where exposed |
@@ -402,7 +439,7 @@ The desktop, recorder, text summaries, process tools, exports and local API run 
 
 - [Platform guide and file locations](docs/platform-support.md)
 - [Feature matrix](docs/platform-capability-matrix.md) and [GPU and sensor coverage](docs/gpu-support-matrix.md)
-- [Installation and runtime checks](docs/1.0-verification.md) and [measured overhead](docs/recorder-performance.md)
+- [LAN and installer checks](docs/1.1-verification.md), [1.0 checks](docs/1.0-verification.md) and [measured recorder overhead](docs/recorder-performance.md)
 
 ## Application icons
 
