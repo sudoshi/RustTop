@@ -3,8 +3,8 @@ use super::*;
 use iced::keyboard::{key::Named, Key as K};
 
 pub(super) enum Tool {
-    Help,
-    Report(report::Preview),
+    Help(Option<Box<Tool>>),
+    Report(Box<report::Preview>),
 }
 
 pub(super) fn help_button() -> Rect {
@@ -18,6 +18,10 @@ pub(super) fn export_button(b: Rect) -> Rect {
 fn names_button(b: Rect) -> Rect {
     r(b.x + 18., b.y + b.height - 43., 168., 30.)
 }
+fn copy_button(b: Rect) -> Rect {
+    r(b.center_x() - 52., b.y + b.height - 43., 130., 30.)
+}
+
 fn save_button(b: Rect) -> Rect {
     r(b.x + b.width - 156., b.y + b.height - 43., 138., 30.)
 }
@@ -50,10 +54,16 @@ impl App {
         self.tool = Some(tool);
     }
 
+    fn dismiss_tool(&mut self) {
+        if let Some(Tool::Help(previous)) = self.tool.take() {
+            self.tool = previous.map(|tool| *tool);
+        }
+    }
+
     pub(super) fn preview_report(&mut self) {
         if let Some(e) = self.drawer() {
-            let preview = report::Preview::new(e, self.log.get(e.fired_ms).time.clone());
-            self.show_tool(Tool::Report(preview));
+            let preview = report::Preview::new(e, self.log.get(e.fired_ms));
+            self.show_tool(Tool::Report(Box::new(preview)));
         }
     }
 
@@ -68,10 +78,11 @@ impl App {
             && self.filter.is_none()
             || click(r(help_button().x + self.extra(), 15., 36., 34.));
         if help && !self.edit && !self.mini {
-            if matches!(self.tool, Some(Tool::Help)) {
-                self.tool = None;
-            } else if self.tool.is_none() {
-                self.show_tool(Tool::Help);
+            if matches!(self.tool, Some(Tool::Help(_))) {
+                self.dismiss_tool();
+            } else {
+                let previous = self.tool.take().map(Box::new);
+                self.show_tool(Tool::Help(previous));
             }
             return Some(Task::none());
         }
@@ -91,7 +102,7 @@ impl App {
             return None;
         }
         if key == Some(K::Named(Named::Escape)) || click(drawer::close_rect(b)) {
-            self.tool = None;
+            self.dismiss_tool();
             return Some(Task::none());
         }
         if matches!(key, Some(K::Character("m" | "e" | "l")))
@@ -105,14 +116,8 @@ impl App {
             if key == Some(K::Character("n")) || click(names_button(b)) {
                 preview.toggle_names();
             } else if key == Some(K::Named(Named::Enter)) || click(save_button(b)) {
-                if let Some(Ok(path)) = &preview.saved {
-                    if click(save_button(b)) {
-                        return Some(iced::clipboard::write(path.display().to_string()));
-                    }
-                } else {
-                    preview.save(&dir);
-                }
-            } else if key == Some(K::Character("c")) {
+                preview.save(&dir);
+            } else if key == Some(K::Character("c")) || click(copy_button(b)) {
                 if let Some(Ok(path)) = &preview.saved {
                     return Some(iced::clipboard::write(path.display().to_string()));
                 }
@@ -123,14 +128,25 @@ impl App {
 
     pub(super) fn tool_pointer(&self, q: Point) -> bool {
         let b = self.processes();
-        drawer::close_rect(b).contains(q)
-            || (matches!(self.tool, Some(Tool::Report(_)))
-                && (names_button(b).contains(q) || save_button(b).contains(q)))
+        if drawer::close_rect(b).contains(q) || (q.y < 60. && q.x - self.extra() > 1074.) {
+            return true;
+        }
+        match &self.tool {
+            Some(Tool::Report(preview)) => {
+                names_button(b).contains(q)
+                    || if matches!(preview.saved, Some(Ok(_))) {
+                        copy_button(b).contains(q)
+                    } else {
+                        save_button(b).contains(q)
+                    }
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn draw_tool(&self, f: &mut Frame, tool: &Tool) {
         match tool {
-            Tool::Help => self.draw_help(f),
+            Tool::Help(_) => self.draw_help(f),
             Tool::Report(preview) => self.draw_drawer(f, &preview.visible(), None),
         }
     }
@@ -170,18 +186,13 @@ impl App {
             },
             preview.show_names,
         );
-        let saved = matches!(preview.saved, Some(Ok(_)));
-        center(f, b.center_x() + 13., y + 30., "PIDs included", 12., MUT);
-        button(
-            f,
-            save_button(b),
-            if saved {
-                "C   Copy path"
-            } else {
-                "Enter   Save JSON"
-            },
-            true,
-        );
+        if matches!(preview.saved, Some(Ok(_))) {
+            button(f, copy_button(b), "C   Copy path", true);
+            center(f, save_button(b).center_x(), y + 30., "Saved", 13., GN);
+        } else {
+            center(f, b.center_x() + 13., y + 30., "PIDs included", 12., MUT);
+            button(f, save_button(b), "Enter   Save JSON", true);
+        }
     }
 
     fn draw_help(&self, f: &mut Frame) {
@@ -232,8 +243,8 @@ impl App {
         }
         line(
             f,
-            p(b.x + 18., b.y + 439.),
-            p(b.x + b.width - 18., b.y + 439.),
+            p(b.x + 18., b.y + b.height - 51.),
+            p(b.x + b.width - 18., b.y + b.height - 51.),
             WH,
             0.13,
             1.,
@@ -241,7 +252,7 @@ impl App {
         label(
             f,
             b.x + 18.,
-            b.y + 464.,
+            b.y + b.height - 26.,
             "Esc   Dismiss current view",
             13.,
             MUT,
@@ -249,7 +260,7 @@ impl App {
         end(
             f,
             b.x + b.width - 18.,
-            b.y + 464.,
+            b.y + b.height - 26.,
             "?   /   F1   Help",
             13.,
             MUT,

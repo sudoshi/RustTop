@@ -36,6 +36,7 @@ pub struct Gpu {
 pub struct Sample {
     pub ms: u64,
     pub time: String,
+    pub recorded_at: Option<String>,
     pub cpu: f32,
     pub threads: Vec<f32>,
     pub physical: Option<usize>,
@@ -198,6 +199,7 @@ impl Collector {
     }
     pub fn collect(&mut self, origin: Instant) -> Sample {
         let now = Instant::now();
+        let recorded = chrono::Local::now();
         let dt = now.duration_since(self.last);
         self.last = now;
         self.sys.refresh_cpu_usage();
@@ -290,7 +292,8 @@ impl Collector {
         interfaces.truncate(6);
         Sample {
             ms: now.duration_since(origin).as_millis() as u64,
-            time: chrono::Local::now().format("%H:%M:%S").to_string(),
+            time: recorded.format("%H:%M:%S").to_string(),
+            recorded_at: Some(recorded.to_rfc3339_opts(chrono::SecondsFormat::Millis, false)),
             cpu: self.sys.global_cpu_usage().clamp(0., 100.),
             threads: self
                 .sys
@@ -373,6 +376,9 @@ mod tests {
             );
             let s = c.collect(start);
             eprintln!("{}ms  threads {} cpu {:.1}% memory {}/{} GPU {:?} sensors {:?}/{:?} disks {} traffic {:?} processes {} per-pid rates {} took {}ms",s.ms,s.threads.len(),s.cpu,s.used,s.total,s.gpu.busy,s.cpu_temp,s.gpu.temp,s.disks.len(),s.network,s.tasks.len(),s.tasks.iter().filter(|p|p.net.is_some()).count(),start.elapsed().as_millis()-s.ms as u128);
+            assert!(
+                chrono::DateTime::parse_from_rfc3339(s.recorded_at.as_deref().unwrap()).is_ok()
+            );
             assert!(s.total > 0 && !s.threads.is_empty() && !s.tasks.is_empty());
             assert!(s.tasks.iter().any(|p| p.key.0 == std::process::id()));
         }

@@ -472,6 +472,11 @@ mod spikes {
         let _ = a.update(Msg::Down(button.center()));
         assert!(matches!(a.tool, Some(tools::Tool::Report(_))));
         assert!(!dir.path().join("reports").exists());
+        let _ = a.update(key("?"));
+        assert!(matches!(a.tool, Some(tools::Tool::Help(_))));
+        assert!(a.tool_pointer(p(a.size().width - 30., 30.)));
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
+        assert!(matches!(a.tool, Some(tools::Tool::Report(_))));
         let _ = a.update(key("k"));
         assert_eq!(a.ending.stage, end::Stage::Idle);
         let _ = a.update(Msg::Reading(spike(1_000_000, false)));
@@ -505,7 +510,7 @@ mod spikes {
         )
         .unwrap();
         let _ = a.update(help);
-        assert!(matches!(a.tool, Some(tools::Tool::Help)));
+        assert!(matches!(a.tool, Some(tools::Tool::Help(_))));
         let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
         assert!(a.tool.is_none() && a.drawer().is_some());
         let _ = a.update(key("x"));

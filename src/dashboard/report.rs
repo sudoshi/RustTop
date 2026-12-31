@@ -7,15 +7,17 @@ use std::{io, path::Path};
 pub(super) struct Preview {
     original: Evidence,
     pub time: String,
+    recorded_at: Option<String>,
     pub show_names: bool,
     pub saved: Option<Result<PathBuf, String>>,
 }
 
 impl Preview {
-    pub fn new(e: &Evidence, time: String) -> Self {
+    pub fn new(e: &Evidence, sample: &Sample) -> Self {
         Self {
             original: e.clone(),
-            time,
+            time: sample.time.clone(),
+            recorded_at: sample.recorded_at.clone(),
             show_names: false,
             saved: None,
         }
@@ -60,7 +62,8 @@ impl Preview {
             })
         });
         json!({
-            "format": "rusttop.event", "schema_version": 1,
+            "format": "rusttop.event", "schema_version": 1, "rusttop_version": env!("CARGO_PKG_VERSION"),
+            "marker_at": self.recorded_at,
             "metric": if cpu { "cpu" } else { "ram" },
             "marker_local_time": self.time, "onset_ms": e.onset_ms, "marker_ms": e.fired_ms,
             "threshold_percent": e.threshold, "baseline_percent": e.baseline, "event_percent": e.value,
@@ -96,8 +99,9 @@ pub(super) fn write_new(
     extension: &str,
     write: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    let dir = std::path::absolute(dir)?;
+    std::fs::create_dir_all(&dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
     write(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%f");
@@ -134,7 +138,11 @@ mod tests {
                     delta: 14.,
                 }],
             },
-            "12:00:30".to_owned(),
+            &Sample {
+                time: "12:00:30".into(),
+                recorded_at: Some("2026-12-31T12:00:30.045-05:00".into()),
+                ..Default::default()
+            },
         )
     }
 
@@ -160,6 +168,9 @@ mod tests {
         let j: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(j, p.json());
         assert_eq!(j["schema_version"], 1);
+        assert_eq!(j["marker_at"], "2026-12-31T12:00:30.045-05:00");
+        assert_eq!(j["rusttop_version"], env!("CARGO_PKG_VERSION"));
+        assert!(path.is_absolute());
         assert_eq!(j["marker_ms"], visible.fired_ms);
         assert_eq!(j["processes"][0]["delta"], visible.rows[0].delta);
         assert_eq!(j["processes"][0]["name"], Value::Null);

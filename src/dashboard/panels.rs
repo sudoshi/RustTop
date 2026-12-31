@@ -98,7 +98,7 @@ impl App {
                     f,
                     tools::help_button(),
                     "?",
-                    matches!(self.tool, Some(tools::Tool::Help)),
+                    matches!(self.tool, Some(tools::Tool::Help(_))),
                 );
             }
             button(f, history_button(), "Recorder", self.recorder);

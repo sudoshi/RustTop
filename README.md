@@ -73,7 +73,7 @@ CPU and RAM markers appear once per episode after two seconds at or above the co
 
 Open **What changed?** and choose **Export** or press **X**. Preview holds that event even when the recorder rolls forward. **N** toggles process names, hidden by default for every report. PIDs and process start times remain in the report. Review them before sharing. No command lines or environment variables are collected for the report.
 
-Press **Enter** or choose **Save JSON** to write a new file in `reports/` beside the configuration file. The saved filename appears in the drawer. Press **C** to copy the full path. **Esc** dismisses the preview. Reports use the `rusttop.event` format and schema version 1. They contain the marker time, effective threshold, baseline, metric and units, measured changes, and process churn. A null baseline means that no earlier comparison was available.
+Press **Enter** or choose **Save JSON** to write a new file in `reports/` beside the configuration file. The saved filename appears in the drawer. Press **C** to copy the full path. **Esc** dismisses the preview. Reports use the `rusttop.event` format and schema version 1. They contain the marker time, effective threshold, baseline, metric and units, measured changes, and process churn. `marker_at` records the sampling date, time and UTC offset in RFC 3339 format. `onset_ms` and `marker_ms` measure elapsed milliseconds from the start of that sampling session. The filename uses the save time. A null baseline means that no earlier comparison was available.
 
 ## Current Release
 
