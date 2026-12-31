@@ -332,6 +332,34 @@ mod spikes {
     }
 
     #[test]
+    fn cpu_churn_uses_the_full_baseline_and_reports_missing_samples() {
+        let mut h = History::new(500);
+        for ms in (0..=62_000).step_by(500) {
+            let mut s = sample(ms, if ms >= 60_000 { 93. } else { 12. });
+            s.threads = vec![s.cpu; 2];
+            if ms < 40_000 {
+                s.tasks.push(task(17, 0., 0));
+            } else {
+                // Launched 20s before onset. Busy throughout the episode but idle
+                // at the exact instant the bookmark fires.
+                let busy = (60_000..62_000).contains(&ms);
+                s.tasks.push(task(18, if busy { 120. } else { 0. }, 1000));
+            }
+            if ms != 30_000 {
+                s.tasks.push(task(20, 5., 1000));
+            }
+            h.push(Arc::new(s), None);
+        }
+        let cpu = &h.evidence[&(62_000, 0)];
+        assert_eq!((cpu.started, cpu.exited, cpu.incomplete), (1, 1, 1));
+        assert_eq!(cpu.newcomer, Some(("Synthetic 18".into(), 60.)));
+        assert!(!cpu.newcomer_at_marker);
+        assert!(cpu.rows.is_empty());
+        let ram = &h.evidence[&(62_000, 1)];
+        assert_eq!((ram.started, ram.exited, ram.incomplete), (0, 0, 0));
+    }
+
+    #[test]
     fn ranks_normalized_increases_and_tracks_sustained_alerts() {
         for step in [250, 500, 1000] {
             let mut h = History::new(step);
@@ -401,6 +429,31 @@ mod spikes {
         h.trim();
         assert!(h.evidence.is_empty());
         assert!(h.events.is_empty());
+    }
+
+    #[test]
+    fn exiting_the_window_clears_only_hover_and_never_confirms() {
+        let mut a = app();
+        let _ = a.update(Msg::Reading(spike(500, false)));
+        a.recorder = true;
+        a.select(Some((10, 1)));
+        a.request_end();
+        assert_eq!(a.ending.stage, end::Stage::Confirm);
+        let _ = a.update(Msg::Move(a.strip().center()));
+        assert!(a.end_target().is_none());
+        let (_, msg) = canvas::Program::update(
+            &a,
+            &mut (),
+            canvas::Event::Mouse(mouse::Event::CursorLeft),
+            Rect::with_size(a.viewport),
+            mouse::Cursor::Unavailable,
+        );
+        let _ = a.update(msg.unwrap());
+        assert_eq!(a.end_target(), Some((10, 1)));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        a.seek(500);
+        let _ = a.update(Msg::Leave);
+        assert!(a.hold.is_some() && a.end_target().is_none());
     }
 
     #[test]

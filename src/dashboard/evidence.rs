@@ -26,7 +26,9 @@ pub(super) struct Evidence {
     pub rows: Vec<Change>,
     pub started: usize,
     pub exited: usize,
+    pub incomplete: usize,
     pub newcomer: Option<(Arc<str>, f64)>,
+    pub newcomer_at_marker: bool,
 }
 
 fn usage(sample: &Sample, task: &Process, kind: usize) -> f64 {
@@ -84,7 +86,9 @@ impl Evidence {
             rows: vec![],
             started: 0,
             exited: 0,
+            incomplete: 0,
             newcomer: None,
+            newcomer_at_marker: false,
         };
         let floor = onset_ms.saturating_sub(MINUTE).max(continuous_from);
         let mut before = vec![];
@@ -108,7 +112,15 @@ impl Evidence {
             }
             until = sample.ms;
         }
-        let Some(&(previous, _)) = before.first() else {
+        // Churn uses the same starting boundary as the comparison. The list
+        // runs newest first. A task launched during the CPU baseline has no
+        // complete pre-spike average and belongs with the newcomers.
+        let boundary = if kind == 0 {
+            before.last()
+        } else {
+            before.first()
+        };
+        let Some(&(initial, _)) = boundary else {
             return result;
         };
         let cpu = if kind == 0 {
@@ -118,20 +130,23 @@ impl Evidence {
             result.value = event;
             Some((old, new))
         } else {
-            result.baseline = Some(previous.ram);
+            result.baseline = Some(initial.ram);
             None
         };
         for (i, task) in end.tasks.iter().enumerate() {
-            let Some(prior) = previous.find(task.key) else {
+            let Some(prior) = initial.find(task.key) else {
                 result.started += 1;
-                let v = usage(end, task, kind);
+                let event_average = cpu.as_ref().and_then(|(_, new)| new[i]);
+                let v = event_average.unwrap_or_else(|| usage(end, task, kind));
                 if v.is_finite() && result.newcomer.as_ref().is_none_or(|(_, best)| v > *best) {
                     result.newcomer = Some((task.name.clone(), v));
+                    result.newcomer_at_marker = event_average.is_none();
                 }
                 continue;
             };
             let (before, after) = if let Some((old, new)) = &cpu {
                 let (Some(a), Some(b)) = (old[i], new[i]) else {
+                    result.incomplete += 1;
                     continue;
                 };
                 (a, b)
@@ -157,7 +172,7 @@ impl Evidence {
                 result.rows.truncate(5);
             }
         }
-        result.exited = previous.tasks.len() - (end.tasks.len() - result.started);
+        result.exited = initial.tasks.len() - (end.tasks.len() - result.started);
         result
     }
 }

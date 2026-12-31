@@ -144,6 +144,11 @@ fn summary_subline(e: &Evidence) -> String {
 fn churn_text(e: &Evidence) -> String {
     if e.baseline.is_none() {
         "Starts and exits unavailable".to_string()
+    } else if e.incomplete > 0 {
+        format!(
+            "+{} started · {} exited · {} incomplete",
+            e.started, e.exited, e.incomplete
+        )
     } else if e.started == 0 && e.exited == 0 {
         "No processes started or exited".to_string()
     } else {
@@ -155,7 +160,15 @@ fn newcomer_text(e: &Evidence) -> Option<String> {
     e.baseline?;
     let (name, amount) = e.newcomer.as_ref()?;
     let formatted = format_value(e.kind, *amount);
-    Some(format!("New · {} ({formatted})", short(name, 16)))
+    let when = if e.kind == 0 && e.newcomer_at_marker {
+        " at marker"
+    } else {
+        ""
+    };
+    Some(format!(
+        "New · {} ({formatted}{when})",
+        short(name, if when.is_empty() { 16 } else { 10 })
+    ))
 }
 
 impl App {
@@ -279,17 +292,34 @@ impl App {
         label(f, card.x + 14., card.y + 54., summary_subline(e), 12.5, MUT);
 
         // Process churn & newcomer metadata strip.
-        label(f, left, b.y + CHURN_Y, churn_text(e), 12.5, MUT);
-        if let Some(newcomer) = newcomer_text(e) {
-            end(f, right, b.y + CHURN_Y, newcomer, 12.5, AQUA);
+        let churn = churn_text(e);
+        let newcomer = newcomer_text(e);
+        let stagger = if newcomer.as_ref().is_some_and(|n| {
+            ((churn.chars().count() + n.chars().count()) as f32) * 8.5 > right - left - 18.
+        }) {
+            9.
+        } else {
+            0.
+        };
+        label(f, left, b.y + CHURN_Y - stagger, churn, 12.5, MUT);
+        if let Some(newcomer) = newcomer {
+            end(f, right, b.y + CHURN_Y + stagger, newcomer, 12.5, AQUA);
         }
 
         // Top-5 change table headers.
         let col_name = left + 26.;
-        let col_before = right - 220.;
-        let col_after = right - 142.;
-        let col_delta = right - 58.;
         let col_pid = right;
+        // Keep room for ten-digit process IDs and the widest signed MiB value.
+        let pid_chars = e
+            .rows
+            .iter()
+            .map(|row| row.key.0.to_string().len())
+            .max()
+            .unwrap_or(0)
+            .max(6);
+        let col_delta = col_pid - (pid_chars as f32 * 8. + 12.);
+        let col_after = col_delta - if e.kind == 1 { 104. } else { 80. };
+        let col_before = col_after - if e.kind == 1 { 94. } else { 76. };
 
         let hdr_y = b.y + TABLE_HEADER_Y;
         text(f, col_name, hdr_y, "Process", 12., MUT, H::Left, true);
@@ -328,7 +358,8 @@ impl App {
                 .map(|row| row.delta.abs())
                 .fold(0.0_f64, f64::max)
                 .max(1e-6);
-            let name_chars = (((col_before - col_name - 62.).max(80.)) / 8.2) as usize;
+            let name_chars =
+                ((col_before - col_name - if e.kind == 1 { 104. } else { 74. }) / 9.) as usize;
 
             for (i, row) in rows.iter().enumerate() {
                 let rr = row_rect(b, i);
@@ -486,7 +517,9 @@ mod tests {
             ],
             started: 3,
             exited: 1,
+            incomplete: 0,
             newcomer: Some((Arc::from("Xcode"), 38.0)),
+            newcomer_at_marker: false,
         }
     }
 
@@ -536,6 +569,10 @@ mod tests {
         assert_eq!(format_delta(1, 1024. * 1024.), "+1.0 MiB");
         assert_eq!(newcomer_text(&e).as_deref(), Some("New · Xcode (38%)"));
         assert_eq!(churn_text(&e), "+3 started  ·  1 exited");
+        e.newcomer_at_marker = true;
+        assert!(newcomer_text(&e).unwrap().contains("at marker"));
+        e.incomplete = 1;
+        assert!(churn_text(&e).contains("1 incomplete"));
 
         let mut ram = cpu_fixture();
         ram.kind = 1;

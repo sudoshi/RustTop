@@ -209,6 +209,7 @@ enum Msg {
     Float,
     Down(Point),
     Move(Point),
+    Leave,
     Up(Option<Point>),
     Toggle,
     Pause,
@@ -945,6 +946,10 @@ impl App {
                     }
                 }
             }
+            Msg::Leave => {
+                self.preview_history = false;
+                self.drag = None;
+            }
             Msg::Move(q) => {
                 self.suppress_hover = false;
                 self.preview_history = self.previews_history(q);
@@ -1097,12 +1102,17 @@ impl canvas::Program<Msg> for App {
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 Some(Msg::Up(q))
             }
+            canvas::Event::Mouse(mouse::Event::CursorLeft)
+                if self.preview_history || self.drag.is_some() =>
+            {
+                Some(Msg::Leave)
+            }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. })
                 if self.drag.is_some()
                     || self.suppress_hover
                     || q.is_some_and(|pt| self.preview_history != self.previews_history(pt)) =>
             {
-                q.map(Msg::Move)
+                Some(q.map_or(Msg::Leave, Msg::Move))
             }
             _ => None,
         };
