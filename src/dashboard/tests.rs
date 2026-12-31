@@ -432,6 +432,61 @@ mod spikes {
     }
 
     #[test]
+    fn rollover_reuses_empty_buffers_and_preserves_shared_samples() {
+        let mut h = History::new(500);
+        h.span = 300_000;
+        let make = |ms, mut tasks: Vec<live::Process>| {
+            assert!(tasks.is_empty());
+            tasks.extend((1..=100).map(|id| task(id, id as f32, ms)));
+            Arc::new(Sample {
+                tasks,
+                ..sample(ms, 10.)
+            })
+        };
+        let sampler = h.buffer.clone();
+        let first = make(0, sampler.take(100));
+        let allocation = first.tasks.as_ptr();
+        h.push(first, None);
+        h.push(make(91_000, sampler.take(100)), None);
+        let short = h.get(0).tasks.as_ptr();
+        let next = sampler.take(100);
+        assert_eq!(allocation, next.as_ptr());
+        assert_eq!(h.get(0).tasks.capacity(), 64);
+        h.push(make(182_000, next), None);
+        let saved = archive::Recording::capture(&h);
+        // A pending save owns the original lists, including the full 182 s reading.
+        h.push(make(273_000, sampler.take(100)), None);
+        h.push(make(364_000, sampler.take(100)), None);
+        let restored = saved.into_history();
+        assert_eq!(restored.get(0).tasks.as_ptr(), short);
+        assert_eq!(restored.get(0).tasks.len(), 64);
+        assert_eq!(restored.get(182_000).tasks.len(), 100);
+        assert_eq!(restored.get(182_000).tasks[0].memory, 182_000);
+        assert_eq!(h.get(182_000).tasks.len(), 64);
+        drop(restored);
+        // The 91 s list now has a single owner. Its storage can move to 364 s.
+        let free_short = h.get(91_000).tasks.as_ptr();
+        h.push(make(455_000, sampler.take(100)), None);
+        assert_eq!(h.get(364_000).tasks.as_ptr(), free_short);
+        assert_eq!(h.get(364_000).tasks[0].memory, 364_000);
+    }
+
+    #[test]
+    fn process_buffer_limits_slack_and_keeps_one_empty_list() {
+        let buffer = live::ProcessBuffer::default();
+        let large = buffer.take(1024);
+        let first = large.as_ptr();
+        buffer.recycle(large);
+        buffer.recycle(Vec::with_capacity(512));
+        let returned = buffer.take(1000);
+        assert_eq!(returned.as_ptr(), first);
+        assert!(returned.is_empty());
+        buffer.recycle(returned);
+        assert_eq!(buffer.take(12).capacity(), 64);
+        assert_eq!(buffer.take(0).capacity(), 0);
+    }
+
+    #[test]
     fn archive_retains_top_five_and_distinguishes_reused_pid() {
         let mut h = History::new(500);
         for ms in (0..=95_000).step_by(500) {
@@ -1450,6 +1505,19 @@ mod accessibility {
         );
         press(&mut a, Named::Escape);
         assert!(!a.edit);
+    }
+
+    #[test]
+    fn clipboard_feedback_keeps_the_time_of_the_copied_reading() {
+        let mut a = filled();
+        press(&mut a, Named::F2);
+        let mut later = sample(1500, 30.);
+        later.time = "09:18:27".into();
+        let _ = a.update(Msg::Reading(Arc::new(later)));
+        assert!(a.summary_text().contains("09:18:27"));
+        assert_eq!(a.copied.as_ref().unwrap().1, "09:18:26");
+        press(&mut a, Named::ArrowDown);
+        assert!(a.copied.is_none());
     }
 
     #[test]

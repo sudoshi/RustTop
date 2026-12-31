@@ -343,7 +343,7 @@ struct App {
     options: settings::Options,
     companion: companion::Companion,
     save_failed: bool,
-    copied: Option<Instant>,
+    copied: Option<(Instant, String)>,
     keyboard_row: bool,
     layout_focus: Option<usize>,
     help_more: bool,
@@ -732,6 +732,7 @@ impl App {
             return Subscription::none();
         }
         let (interval, gpu, origin) = (self.interval, self.gpu_enabled, self.origin);
+        let buffer = self.log.buffer.clone();
         // Construct the collector only when iced starts a new subscription.
         #[cfg(target_os = "linux")]
         let containers = self.containers.clone();
@@ -740,6 +741,7 @@ impl App {
                 interval,
                 gpu,
                 origin,
+                buffer,
                 #[cfg(target_os = "linux")]
                 containers,
             )
@@ -1140,7 +1142,7 @@ impl App {
             Msg::Key(keyboard::Key::Named(keyboard::key::Named::F2))
                 if !self.mini && !self.edit && self.filter.is_none() =>
             {
-                self.copied = Some(Instant::now());
+                self.copied = Some((Instant::now(), self.log.get(self.held()).time.clone()));
                 self.ending.stage = end::Stage::Idle;
                 return iced::clipboard::write(self.summary_text());
             }

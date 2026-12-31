@@ -6,7 +6,7 @@ use crate::metrics::{
 use iced::futures::channel::mpsc;
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -28,6 +28,40 @@ pub struct Process {
     pub io: Option<[u64; 2]>,
     pub net: Option<[u64; 2]>,
 }
+
+/// One empty list returned by the recorder to the sampling thread. Neither
+/// thread waits for the other. A missed exchange only costs an allocation.
+#[derive(Clone, Default)]
+pub(super) struct ProcessBuffer(Arc<Mutex<Vec<Process>>>);
+
+impl ProcessBuffer {
+    pub fn take(&self, count: usize) -> Vec<Process> {
+        let mut rows = self
+            .0
+            .try_lock()
+            .map(|mut slot| std::mem::take(&mut *slot))
+            .unwrap_or_default();
+        // Leave headroom for small changes in process count, but do not keep
+        // a much larger allocation after a short-lived burst of processes.
+        if rows.capacity() > count.saturating_mul(2).max(64) {
+            rows = Vec::new();
+        }
+        if rows.capacity() < count {
+            rows.reserve_exact(count.next_multiple_of(64));
+        }
+        rows
+    }
+
+    pub fn recycle(&self, rows: Vec<Process>) {
+        debug_assert!(rows.is_empty());
+        if let Ok(mut slot) = self.0.try_lock() {
+            if slot.capacity() == 0 {
+                *slot = rows;
+            }
+        }
+    }
+}
+
 pub use crate::metrics::gpu::Gpu;
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Charge {
@@ -237,6 +271,7 @@ fn parse_clusters(value: &str) -> Option<[u32; 2]> {
 }
 
 pub struct Collector {
+    buffer: ProcessBuffer,
     clusters: Option<[u32; 2]>,
     #[cfg(target_os = "linux")]
     containers: Option<super::containers::Tracker>,
@@ -256,6 +291,7 @@ pub struct Collector {
 impl Collector {
     pub fn new(gpu: bool) -> Self {
         let mut c = Self {
+            buffer: ProcessBuffer::default(),
             sys: System::new(),
             physical: System::physical_core_count(),
             clusters: cpu_clusters(),
@@ -324,7 +360,7 @@ impl Collector {
         }
         self.traffic.update(&self.sys);
         let mut names = HashMap::with_capacity(self.sys.processes().len());
-        let mut tasks = Vec::with_capacity(self.sys.processes().len());
+        let mut tasks = self.buffer.take(self.sys.processes().len());
         for (id, p) in self.sys.processes() {
             let key = (id.as_u32(), p.start_time());
             let text = p.name().to_string_lossy();
@@ -446,11 +482,13 @@ pub(super) fn stream(
     period: Duration,
     gpu: bool,
     origin: Instant,
+    buffer: ProcessBuffer,
     #[cfg(target_os = "linux")] containers: Option<super::containers::Registry>,
 ) -> mpsc::Receiver<Arc<Sample>> {
     let (mut tx, rx) = mpsc::channel(1);
     std::thread::spawn(move || {
         let mut c = Collector::new(gpu);
+        c.buffer = buffer;
         #[cfg(target_os = "linux")]
         c.set_containers(containers);
         let mut deadline = Instant::now() + period.min(Duration::from_millis(500));

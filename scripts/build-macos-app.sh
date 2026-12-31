@@ -8,6 +8,7 @@
 #   RUSTTOP_DIST_DIR=...       Disk image output directory (defaults to dist)
 #   RUSTTOP_UNIVERSAL=1        Build x86_64 + arm64 (needs both Rust targets)
 #   RUSTTOP_SIGN_IDENTITY=...  Developer ID Application fingerprint (overrides local .cer)
+#                              Use - for a test app in target/adhoc and an -adhoc.dmg
 #   RUSTTOP_PACKAGE_DMG=1      Create dist/RustTop-<version>-macos.dmg
 #   RUSTTOP_NOTARIZE=1         Notarize and staple the app and any requested DMG
 #   RUSTTOP_NOTARY_PROFILE=... notarytool keychain profile; when unset, the asc
@@ -25,11 +26,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(grep '^version' "$REPO/Cargo.toml" | head -1 | sed 's/.*"\(.*\)"/\1/')"
 
-APP="${RUSTTOP_APP_DIR:-$REPO}/$APP_NAME.app"
-CONTENTS="$APP/Contents"
-MACOS_DIR="$CONTENTS/MacOS"
-RESOURCES="$CONTENTS/Resources"
-
 UNIVERSAL="${RUSTTOP_UNIVERSAL:-0}"
 SIGN_IDENTITY="${RUSTTOP_SIGN_IDENTITY:-}"
 PACKAGE_DMG="${RUSTTOP_PACKAGE_DMG:-0}"
@@ -39,13 +35,29 @@ NOTARY_PROFILE="${RUSTTOP_NOTARY_PROFILE:-}"
 
 # Use an ad hoc signature only for local and CI installation checks.
 TIMESTAMP=--timestamp
+APP_DIR="${RUSTTOP_APP_DIR:-$REPO}"
+DMG_NAME="$APP_NAME-$VERSION-macos.dmg"
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
     if [[ "$NOTARIZE" == 1 ]]; then
         echo "error: notarization requires a Developer ID identity" >&2
         exit 1
     fi
     TIMESTAMP=--timestamp=none
+    APP_DIR="${RUSTTOP_APP_DIR:-$REPO/target/adhoc}"
+    DMG_NAME="$APP_NAME-$VERSION-macos-adhoc.dmg"
+    if [[ "$PACKAGE_DMG" == 1 ]]; then
+        for output in "$DIST_DIR/$DMG_NAME" "$DIST_DIR/$DMG_NAME.sha256"; do
+            if [[ -e "$output" || -L "$output" ]]; then
+                echo "error: refusing to replace $output" >&2
+                exit 1
+            fi
+        done
+    fi
 fi
+APP="$APP_DIR/$APP_NAME.app"
+CONTENTS="$APP/Contents"
+MACOS_DIR="$CONTENTS/MacOS"
+RESOURCES="$CONTENTS/Resources"
 
 if [[ "$NOTARIZE" == "1" && "$PACKAGE_DMG" == "1" && "$UNIVERSAL" != "1" ]]; then
     echo "error: release DMGs require RUSTTOP_UNIVERSAL=1" >&2
@@ -205,7 +217,7 @@ if [[ "$NOTARIZE" == "1" ]]; then
 fi
 
 if [[ "$PACKAGE_DMG" == "1" ]]; then
-    DMG="$TMP_DIR/$APP_NAME-$VERSION-macos.dmg"
+    DMG="$TMP_DIR/$DMG_NAME"
     echo "▶ Creating $DMG..."
     mkdir -p "$DIST_DIR" "$TMP_DIR/dmg"
     ditto "$APP" "$TMP_DIR/dmg/$APP_NAME.app"
@@ -219,9 +231,15 @@ if [[ "$PACKAGE_DMG" == "1" ]]; then
         notarize_and_staple "$DMG"
         "$SCRIPT_DIR/verify-macos-release.sh" "$DMG" "$VERSION"
     fi
-    mv "$DMG" "$DIST_DIR/"
-    DMG="$DIST_DIR/$APP_NAME-$VERSION-macos.dmg"
-    (cd "$DIST_DIR" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+    if [[ "$SIGN_IDENTITY" == "-" ]]; then
+        mv -n "$DMG" "$DIST_DIR/"
+        test ! -e "$DMG"
+        (set -C; cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > "$DMG_NAME.sha256")
+    else
+        mv "$DMG" "$DIST_DIR/"
+        (cd "$DIST_DIR" && shasum -a 256 "$DMG_NAME" > "$DMG_NAME.sha256")
+    fi
+    DMG="$DIST_DIR/$DMG_NAME"
     echo "✓  Packaged: $DMG"
 fi
 

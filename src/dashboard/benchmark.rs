@@ -40,6 +40,7 @@ fn profile(busy: bool) {
             .collect(),
         ..Default::default()
     };
+    let mut templates = std::mem::take(&mut fixture.tasks);
     let mut sys = System::new();
     let initial = resident(&mut sys);
     let mut after_fill = 0;
@@ -50,7 +51,7 @@ fn profile(busy: bool) {
         let high = busy && n % 20 >= 14;
         fixture.cpu = if high { 93. } else { 22. };
         fixture.ram = fixture.cpu;
-        for (i, task) in fixture.tasks.iter_mut().enumerate() {
+        for (i, task) in templates.iter_mut().enumerate() {
             task.cpu = ((i * 13) % 80) as f32 / 1000.;
             if high && i < 20 {
                 task.cpu += 30.;
@@ -59,7 +60,11 @@ fn profile(busy: bool) {
                 task.memory = 500_000;
             }
         }
-        let msg = Msg::Reading(Arc::new(fixture.clone()));
+        // Use the same handoff as the real sampler, including reuse after 90 s.
+        let mut sample = fixture.clone();
+        sample.tasks = app.log.buffer.take(templates.len());
+        sample.tasks.extend_from_slice(&templates);
+        let msg = Msg::Reading(Arc::new(sample));
         let start = Instant::now();
         let _ = app.update(msg);
         updates.push(start.elapsed().as_nanos());
@@ -70,6 +75,15 @@ fn profile(busy: bool) {
     }
     let after_roll = resident(&mut sys);
     assert_eq!(app.log.data.len(), 7201);
+    assert_eq!(
+        app.log.data.iter().map(|s| s.tasks.len()).sum::<usize>(),
+        630_280
+    );
+    assert!(app
+        .log
+        .data
+        .iter()
+        .all(|s| s.tasks.capacity() <= if s.archived { 64 } else { 1024 }));
     assert_eq!(missed, 0);
     assert_eq!(app.log.events.len(), if busy { 720 } else { 0 });
     let renderer = Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, 16.into()));

@@ -1,6 +1,6 @@
 use super::devices::{Devices, Episode};
 use super::evidence::Evidence;
-use super::live::{Key, Sample};
+use super::live::{Key, Process, ProcessBuffer, Sample};
 use crate::{
     alerts::{load_thresholds, LoadTracker},
     config::AlertConfig,
@@ -12,6 +12,7 @@ use std::{
 
 pub const WINDOWS: [u64; 3] = [300_000, 900_000, 3_600_000];
 pub const MINUTE: u64 = 60_000;
+const KEEP: usize = 64;
 pub const LABELS: [&str; 5] = [
     "High CPU",
     "High RAM",
@@ -38,6 +39,8 @@ pub struct History {
     cpu_heat: Episode,
     upload: Episode,
     compacted: usize,
+    pub(super) buffer: ProcessBuffer,
+    spare: Vec<Process>,
 }
 impl History {
     pub fn new(interval: u64) -> Self {
@@ -58,6 +61,8 @@ impl History {
             cpu_heat: Default::default(),
             upload: Default::default(),
             compacted: 0,
+            buffer: Default::default(),
+            spare: Vec::new(),
         }
     }
     pub fn last(&self) -> u64 {
@@ -81,7 +86,16 @@ impl History {
     pub fn trim(&mut self) {
         let min = self.last().saturating_sub(self.span);
         while self.first() < min {
-            self.data.pop_front();
+            // Reuse one expired short list only if no in-flight save owns it.
+            if let Some(mut old) = self
+                .data
+                .pop_front()
+                .filter(|s| self.spare.capacity() == 0 && s.archived && s.tasks.capacity() == KEEP)
+                .and_then(Arc::into_inner)
+            {
+                old.tasks.clear();
+                self.spare = old.tasks;
+            }
             self.glow.pop_front();
             self.devices.flags.pop_front();
             self.compacted = self.compacted.saturating_sub(1);
@@ -162,7 +176,7 @@ impl History {
         let boundary = self.last().saturating_sub(90_000);
         while self.compacted < self.data.len() && self.data[self.compacted].ms < boundary {
             let sample = Arc::make_mut(&mut self.data[self.compacted]);
-            compact(sample, selected);
+            compact(sample, selected, &self.buffer, &mut self.spare);
             self.compacted += 1;
         }
     }
@@ -237,8 +251,12 @@ impl History {
 
 /// Keep the selection and leaders from each measured resource. Empty ranks and
 /// overlaps go back to CPU. Restore key order for binary search and evidence.
-fn compact(sample: &mut Sample, selected: Option<Key>) {
-    const KEEP: usize = 64;
+fn compact(
+    sample: &mut Sample,
+    selected: Option<Key>,
+    buffer: &ProcessBuffer,
+    spare: &mut Vec<Process>,
+) {
     if sample.tasks.len() <= KEEP {
         return;
     }
@@ -275,7 +293,12 @@ fn compact(sample: &mut Sample, selected: Option<Key>) {
     }
     let mut keep = take.into_iter();
     sample.tasks.retain(|_| keep.next().unwrap_or(false));
-    sample.tasks.shrink_to_fit();
+    // Shrinking a large allocation in place can leave a hole behind every
+    // 64-row list. Keep the two allocation sizes separate across rollovers.
+    spare.reserve_exact(KEEP);
+    spare.append(&mut sample.tasks);
+    let full = std::mem::replace(&mut sample.tasks, std::mem::take(spare));
+    buffer.recycle(full);
     sample.archived = true;
 }
 

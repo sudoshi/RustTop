@@ -24,18 +24,16 @@ impl App {
                 },
                 self.translucent,
             );
-        } else if self
+        } else if let Some((_, at)) = self
             .copied
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+            .as_ref()
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(2))
         {
             label(
                 f,
                 185.,
                 32.,
-                format!(
-                    "Summary sent to clipboard  ·  {}",
-                    self.log.get(self.held()).time
-                ),
+                format!("Summary sent to clipboard  ·  {at}"),
                 13.,
                 WH,
             );
