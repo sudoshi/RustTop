@@ -52,6 +52,7 @@ if [[ "$hosted" = 1 ]]; then lipo "$executable" -verify_arch arm64 x86_64; fi
 test "$("$executable" --version)" = "rust_top $version"
 "$executable" --summary --no-gpu > "$work/summary"
 grep -q '^Memory:' "$work/summary"
+python3 "$script_dir/check-lan.py" "$executable"
 echo "DMG_INSTALLED version=$version architectures=$(lipo -archs "$executable")"
 if [[ "$hosted" = 1 ]]; then
     cat > "$work/check.swift" <<'SWIFT'

@@ -73,6 +73,7 @@ impl App {
                 && self.replay.is_none()
                 && self.resume_after.is_none()
                 && self.tool.is_none()
+                && !self.lan.open
                 && !self.mini
                 && !self.edit
                 && self.detail.is_none()

@@ -24,6 +24,19 @@ impl std::fmt::Debug for SensorMetrics {
 }
 
 impl SensorMetrics {
+    pub fn hottest(&self, keys: &[&str]) -> Option<f32> {
+        self.components
+            .iter()
+            .filter(|s| keys.iter().any(|k| s.label.to_lowercase().contains(k)))
+            .filter_map(|s| s.temperature)
+            .filter(|t| (0.0..=130.).contains(t))
+            .max_by(f32::total_cmp)
+    }
+
+    pub fn cpu_temperature(&self) -> Option<f32> {
+        self.hottest(&["cpu", "processor", "package id", "pacc mtr", "eacc mtr"])
+    }
+
     pub fn new() -> Self {
         let components_handle = Components::new_with_refreshed_list();
         let mut metrics = Self {

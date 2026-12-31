@@ -1,6 +1,6 @@
 [package]
 name = "rust_top"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "A beautiful, cross-platform system monitor built in Rust"
 license = "MIT"
@@ -32,6 +32,16 @@ sysinfo = { version = "0.35", features = ["serde"] }
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 
+# Local network monitoring. Pair once with a short code, then use a
+# separate Noise transport and revocable credential for each viewer.
+mdns-sd = { version = "0.23.1", default-features = false }
+if-addrs = "0.15"
+rand = "0.8"
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+spake2 = "0.4"
+zeroize = { version = "1.8", features = ["derive"] }
+rpassword = "7"
+
 # Time handling
 chrono = "0.4"
 
@@ -42,9 +52,14 @@ nvml-wrapper = "0.10"
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 notify-rust = "4.19"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_Performance"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_Performance", "Win32_Security_Cryptography", "Win32_System_Registry", "Win32_Security"] }
 windows = { version = "0.61.3", features = ["Win32_Graphics_Dxgi"] }
+windows-service = "0.8"
+winreg = "0.56"
 
 [dev-dependencies]
 iced_tiny_skia = "0.13"

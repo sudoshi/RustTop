@@ -15,6 +15,13 @@ const MAX_REFRESH_INTERVAL_MS: u64 = 60_000;
 #[derive(Debug, Clone, Parser)]
 #[command(author, version, about)]
 pub struct Cli {
+    #[command(subcommand)]
+    pub lan_command: Option<crate::lan::Command>,
+
+    /// Open the read-only local network view. Does not enable sharing.
+    #[arg(long, conflicts_with_all=["mini","replay","summary","api","export_json","export_csv","record_history","incident_bundle","measure_build","compare_builds"])]
+    pub lan: bool,
+
     /// Accepted for launchers written for 0.4.0. The dashboard is the only interface.
     #[arg(long, hide = true)]
     pub dashboard: bool,
@@ -48,7 +55,7 @@ pub struct Cli {
     pub reduce_motion: bool,
 
     /// Path to a RustTop TOML config file.
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub config: Option<PathBuf>,
 
     /// Refresh interval in milliseconds.

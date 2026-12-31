@@ -12,6 +12,8 @@ on:
       - 'scripts/build-macos-app.sh'
       - 'scripts/verify-macos-release.sh'
       - 'scripts/check-icons.py'
+      - 'scripts/check-lan.py'
+      - 'scripts/check-lan-window.py'
       - 'scripts/check-linux-window.sh'
       - 'scripts/check-linux-installer.sh'
       - 'scripts/check-macos-installer.sh'

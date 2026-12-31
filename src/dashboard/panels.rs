@@ -107,10 +107,17 @@ impl App {
                 13.,
                 MUT,
             );
-            if let Some(&(ms, id)) = self.log.events.iter().rev().find(|e| e.0 <= v.at) {
-                if v.at - ms < 4000 {
-                    label(f, 370., 32., history::LABELS[id], 13., OR);
-                }
+            if let Some(&(_, id)) = self
+                .log
+                .events
+                .iter()
+                .rev()
+                .find(|e| e.0 <= v.at)
+                .filter(|e| v.at - e.0 < 4000)
+            {
+                label(f, 370., 32., history::LABELS[id], 13., OR);
+            } else if self.lan.running && self.replay.is_none() {
+                label(f, 370., 32., "LAN sharing on", 13., GN);
             }
         }
         f.with_save(|f| {

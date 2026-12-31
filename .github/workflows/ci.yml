@@ -53,6 +53,9 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Verify loopback agent and viewer
+        run: cargo build --locked && python3 scripts/check-lan.py target/debug/rust_top
+
       - name: Check diff hygiene
         run: git diff --check
 
@@ -85,6 +88,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked metrics::pdh::wildcard_query_finds_the_current_process -- --exact --ignored
 
+      - name: Verify loopback agent and viewer
+        run: |
+          cargo build --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-lan.py target/debug/rust_top.exe
+
   check-macos:
     runs-on: macos-latest
 
@@ -113,3 +122,6 @@ jobs:
 
       - name: Test the native macOS target
         run: cargo test --locked
+
+      - name: Verify loopback agent and viewer
+        run: cargo build --locked && python3 scripts/check-lan.py target/debug/rust_top

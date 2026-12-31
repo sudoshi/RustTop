@@ -406,15 +406,7 @@ impl Collector {
             disks.iter().map(|d| d.read_rate).sum(),
             disks.iter().map(|d| d.write_rate).sum(),
         ];
-        let temp = |keys: &[&str]| {
-            self.sensors
-                .components
-                .iter()
-                .filter(|s| keys.iter().any(|k| s.label.to_lowercase().contains(k)))
-                .filter_map(|s| s.temperature)
-                .filter(|t| (0.0..=130.).contains(t))
-                .max_by(f32::total_cmp)
-        };
+        let temp = |keys: &[&str]| self.sensors.hottest(keys);
         let mut gpu = self.gpu.devices.first().cloned().unwrap_or_default();
         // Only a single, identified Apple accelerator may use the SoC GPU sensors.
         if cfg!(target_os = "macos")
@@ -450,7 +442,7 @@ impl Collector {
             other_gpus: self.gpu.devices.iter().skip(1).cloned().collect(),
             cpu_clusters: self.clusters,
             system_temp: temp(&["acpi zone", "computer", "soc die"]),
-            cpu_temp: temp(&["cpu", "processor", "package id", "pacc mtr", "eacc mtr"]),
+            cpu_temp: self.sensors.cpu_temperature(),
             disk_temp: temp(&["ssd", "nvme", "drive"]),
             ram: m.mem_usage_percent,
             total: m.total_mem,

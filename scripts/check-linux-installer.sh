@@ -41,6 +41,8 @@ python3 "$base/check-icons.py" linux /
 test "$(/usr/bin/rust_top --version)" = "rust_top $version"
 /usr/bin/rust_top --summary --no-gpu > "$work/summary"
 grep -q '^Memory:' "$work/summary"
+python3 "$base/check-lan.py" /usr/bin/rust_top
+xvfb-run -a -s "-screen 0 1700x960x24" python3 "$base/check-lan-window.py" /usr/bin/rust_top
 echo "DEB_INSTALLED rust_top $version, payload, icons, desktop entry and summary verified"
 xvfb-run -a -s '-screen 0 1700x960x24' bash "$base/check-linux-window.sh" dashboard.png
 sudo dpkg --purge "$name"

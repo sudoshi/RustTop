@@ -169,6 +169,11 @@ cat > "$CONTENTS/Info.plist" << PLIST
     <key>CFBundleIdentifier</key>
     <string>${BUNDLE_ID}</string>
 
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Find machines you choose to pair with RustTop and share read-only resource readings on your local network.</string>
+    <key>NSBonjourServices</key>
+    <array><string>_rusttop._tcp</string></array>
+
     <key>CFBundleName</key>
     <string>${APP_NAME}</string>
 

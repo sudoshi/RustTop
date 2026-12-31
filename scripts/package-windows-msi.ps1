@@ -28,7 +28,8 @@ if ($LASTEXITCODE -or !(Test-Path $msi)) { throw 'WiX failed to build RustTop' }
 if ($TestInstall) {
     $installed = Join-Path $env:ProgramFiles 'RustTop/rust_top.exe'
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'RustTop.lnk'
-    if ($env:RUSTTOP_TEST_RUNNER -ne 'github-hosted' -or (Test-Path $installed) -or (Test-Path $shortcut)) {
+    if ($env:RUSTTOP_TEST_RUNNER -ne 'github-hosted' -or (Test-Path $installed) -or (Test-Path $shortcut) -or
+        (Get-Service -Name RustTopLan -ErrorAction SilentlyContinue)) {
         throw 'Install testing requires a clean GitHub-hosted runner'
     }
     function Invoke-RustTopInstaller([string]$Operation) {
@@ -54,6 +55,16 @@ if ($TestInstall) {
         }
         $summary = & $installed --no-gpu --summary
         if ($LASTEXITCODE -or !($summary -match '^Memory:')) { throw 'Installed text summary failed' }
+        $service = Get-CimInstance Win32_Service -Filter "Name='RustTopLan'"
+        if ($service.StartMode -ne 'Manual' -or $service.State -ne 'Stopped' -or
+            $service.StartName -ne 'NT AUTHORITY\LocalService') { throw 'Unexpected initial service configuration' }
+        python "$PSScriptRoot/check-lan.py" $installed
+        if ($LASTEXITCODE) { throw 'Installed LAN user agent test failed' }
+        python "$PSScriptRoot/check-lan.py" $installed --service
+        if ($LASTEXITCODE) { throw 'Installed LAN service test failed' }
+        (Get-Service RustTopLan).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15))
+        if ((Get-Service RustTopLan).StartType -ne 'Manual') { throw 'Sharing still enabled at boot' }
+        Write-Output 'MSI_LAN tested opt-in LocalService, user pairing, readings, revocation and stop'
         $cfg = Join-Path $work.FullName 'installer.toml'
         $app = Start-Process -FilePath $installed -ArgumentList @('--config', ('"' + $cfg + '"'), '--no-gpu') -PassThru
         try {
@@ -81,7 +92,8 @@ if ($TestInstall) {
     } finally {
         Invoke-RustTopInstaller 'x'
     }
-    if ((Test-Path $installed) -or (Test-Path $shortcut)) { throw 'Uninstall left files behind' }
+    if ((Test-Path $installed) -or (Test-Path $shortcut) -or
+        (Get-Service -Name RustTopLan -ErrorAction SilentlyContinue)) { throw 'Uninstall left files or service behind' }
     Write-Output 'Uninstall removed the executable and shortcut'
 }
 Get-FileHash -LiteralPath $msi -Algorithm SHA256 | Format-List

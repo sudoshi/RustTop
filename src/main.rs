@@ -5,10 +5,11 @@ mod config;
 mod dashboard;
 mod desktop;
 mod export;
+mod lan;
 mod metrics;
 
 use api::{run_api_server, ApiServerOptions};
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches};
 use config::{Cli, RuntimeOptions, RustTopConfig};
 use export::{
     append_history_snapshot, history_path, write_csv_snapshot, write_incident_bundle,
@@ -17,7 +18,30 @@ use export::{
 use metrics::SystemMetrics;
 
 fn main() -> iced::Result {
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    if matches.subcommand().is_some()
+        && Cli::command().get_arguments().any(|arg| {
+            let id = arg.get_id().as_str();
+            id != "config"
+                && matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
+        })
+    {
+        Cli::command()
+            .error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "Use only --config with agent or machines",
+            )
+            .exit();
+    }
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    if let Some(action) = &cli.lan_command {
+        let profile = lan::Profile::new(&RustTopConfig::resolve_path(cli.config.as_deref()));
+        if let Err(e) = lan::execute(action, profile) {
+            eprintln!("RustTop LAN: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if cli.summary {
         if let Err(error) = dashboard::summary::run(&cli) {
             if error.kind() != std::io::ErrorKind::BrokenPipe {
@@ -115,7 +139,7 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
-    if api_mode || runtime.api.enabled {
+    if api_mode || (runtime.api.enabled && !cli.lan) {
         let address = cli.api_addr.as_deref().unwrap_or(&runtime.api.address);
         let token = cli.api_token.clone().or_else(|| runtime.api.token.clone());
         let options = match ApiServerOptions::from_parts(address, token) {

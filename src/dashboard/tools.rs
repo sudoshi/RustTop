@@ -143,8 +143,7 @@ impl App {
             return None;
         }
         if matches!(self.tool, Some(Tool::Preferences(_))) {
-            self.preferences_input(msg);
-            return Some(Task::none());
+            return Some(self.preferences_input(msg));
         }
         if matches!(self.tool, Some(Tool::Processes(_))) {
             self.process_input(msg);
@@ -379,8 +378,10 @@ impl App {
             b.y + b.height - 26.,
             if self.help_more {
                 "¹ When container data is available"
-            } else {
+            } else if self.replay.is_some() {
                 "Esc   Dismiss current view"
+            } else {
+                "F3   Local network   ·   Esc   Dismiss"
             },
             13.,
             MUT,

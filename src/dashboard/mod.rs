@@ -34,6 +34,7 @@ mod inspect;
 mod inspector;
 mod library;
 mod live;
+mod machines;
 mod navigation;
 mod overview;
 mod report;
@@ -225,6 +226,7 @@ enum Drag {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Lan(machines::Event),
     Reading(Arc<Sample>),
     FileDone(Result<library::Completed, String>),
     Resize(Size),
@@ -294,6 +296,7 @@ impl Preferences {
     }
 }
 struct App {
+    lan: machines::Network,
     mini: bool,
     pin: bool,
     paused: bool,
@@ -360,6 +363,7 @@ impl App {
         log.alerts = runtime.alerts.clone();
         let full_size = Size::new(prefs.size[0], prefs.size[1]);
         Self {
+            lan: machines::Network::new(runtime, cli),
             mini: cli.mini,
             pin: false,
             paused: false,
@@ -459,7 +463,7 @@ impl App {
     fn base(&self) -> Size {
         if self.mini {
             MINI
-        } else if self.recorder {
+        } else if self.recorder && !self.lan.open {
             EXTENDED
         } else {
             FULL
@@ -782,19 +786,28 @@ impl App {
         if matches!(msg, Msg::Key(_) | Msg::Down(_)) {
             self.copied = None;
         }
+        self.cancel_hidden_confirmation(&msg);
+        if let Some(task) = self.network_input(&msg) {
+            return task;
+        }
         if self.log.data.is_empty()
             && !matches!(
                 msg,
-                Msg::Reading(_) | Msg::Resize(_) | Msg::Check | Msg::Tray(_) | Msg::Delivered(_)
+                Msg::Reading(_)
+                    | Msg::Resize(_)
+                    | Msg::Check
+                    | Msg::Tray(_)
+                    | Msg::Delivered(_)
+                    | Msg::Lan(_)
             )
         {
             return Task::none();
         }
-        self.cancel_hidden_confirmation(&msg);
         if let Some(task) = self.tool_input(&msg) {
             return task;
         }
         match msg {
+            Msg::Lan(event) => self.network_event(event),
             Msg::Tray(action) => return self.tray_action(action),
             Msg::Delivered(result) => {
                 if let Some(delivered) = result {
@@ -809,6 +822,7 @@ impl App {
                 {
                     self.save();
                 }
+                return self.network_tick();
             }
             Msg::FileDone(result) => self.file_done(result),
             Msg::Reading(sample) => {
@@ -819,8 +833,13 @@ impl App {
                     return Task::none();
                 }
                 self.received = Instant::now();
+                self.network_local(&sample);
                 if !self.paused {
-                    if !self.log.data.is_empty() && self.motion && self.hold.is_none() {
+                    if !self.log.data.is_empty()
+                        && self.motion
+                        && self.hold.is_none()
+                        && !self.lan.open
+                    {
                         self.tween = Some(Instant::now());
                     }
                     let previous = self.log.active;
@@ -851,6 +870,9 @@ impl App {
                         self.mini_size = size;
                     } else {
                         self.full_size = size;
+                        if self.lan.open {
+                            self.lan.clamp(self.size());
+                        }
                     }
                 }
             }
@@ -1324,6 +1346,9 @@ impl canvas::Program<Msg> for App {
             return I::default();
         };
         let q = self.map_point(q);
+        if self.lan.open {
+            return self.lan.pointer(q, self.size());
+        }
         if self.mini {
             return if q.y < 48. && q.x > 151. {
                 I::Pointer
@@ -1412,6 +1437,11 @@ impl canvas::Program<Msg> for App {
             // An extra tint behind the toolbar keeps its small labels legible.
             let height = if self.mini { 48. } else { TOP - 8. };
             f.fill_rectangle(Point::ORIGIN, Size::new(s.width, height), c(BACKDROP, 0.55));
+        }
+        if self.lan.open {
+            let hover = cursor.position_in(b).map(|q| self.map_point(q));
+            self.lan.draw(&mut f, s, &self.icon, hover);
+            return vec![f.into_geometry()];
         }
         if self.log.data.is_empty() {
             center(

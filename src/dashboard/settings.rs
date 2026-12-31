@@ -114,6 +114,7 @@ enum Choice {
     Notify,
     Snooze,
     Tray,
+    Lan,
     Save,
     Slot(usize),
 }
@@ -132,6 +133,7 @@ impl Choice {
             Self::Notify => r(left, b.y + 211., half, 31.),
             Self::Snooze => r(left + half + 8., b.y + 211., half, 31.),
             Self::Tray => r(left, b.y + 252., half, 31.),
+            Self::Lan => r(left + half + 8., b.y + 252., half, 31.),
             Self::Save => r(right - 155., b.y + 322., 155., 30.),
             Self::Slot(i) => r(left + i as f32 * (third + 8.), b.y + 363., third, 31.),
         }
@@ -144,6 +146,7 @@ impl Choice {
             Self::Notify,
             Self::Snooze,
             Self::Tray,
+            Self::Lan,
             Self::Save,
         ]
         .into_iter()
@@ -159,6 +162,7 @@ impl App {
             Choice::Notify => self.replay.is_none() && self.log.alerts.enabled,
             Choice::Snooze => self.notifying(),
             Choice::Tray | Choice::Save => !self.offline(),
+            Choice::Lan => self.replay.is_none(),
             Choice::Slot(i) => pane.saving || self.options.layouts[i].is_some(),
             _ => true,
         }
@@ -168,10 +172,10 @@ impl App {
         Choice::hit(self.processes(), q).is_some_and(|c| self.allowed(c, pane))
     }
 
-    pub(super) fn preferences_input(&mut self, msg: &Msg) {
+    pub(super) fn preferences_input(&mut self, msg: &Msg) -> Task<Msg> {
         use Choice::*;
         let Some(tools::Tool::Preferences(pane)) = &self.tool else {
-            return;
+            return Task::none();
         };
         let choice = match msg {
             Msg::Down(q) => Choice::hit(self.processes(), *q),
@@ -189,7 +193,7 @@ impl App {
             _ => None,
         };
         let Some(choice) = choice.filter(|&c| self.allowed(c, pane)) else {
-            return;
+            return Task::none();
         };
         let saving = pane.saving;
         let mut feedback = None;
@@ -210,6 +214,7 @@ impl App {
             }
             Snooze => self.toggle_snooze(),
             Tray => self.options.tray = !self.options.tray,
+            Lan => return self.open_network(true),
             Save => (),
             Slot(i) if saving => {
                 self.options.layouts[i] = Some(Layout {
@@ -234,6 +239,7 @@ impl App {
         }
         self.refresh_tray();
         self.save();
+        Task::none()
     }
 
     pub(super) fn draw_preferences(&self, f: &mut Frame, pane: &Pane) {
@@ -310,6 +316,17 @@ impl App {
             false,
         );
         control(
+            Lan,
+            if self.replay.is_some() {
+                "LAN disabled in replay"
+            } else if self.lan.running {
+                "F3   LAN sharing on"
+            } else {
+                "F3   LAN monitoring"
+            },
+            false,
+        );
+        control(
             Save,
             if pane.saving {
                 "S   Cancel"
@@ -356,9 +373,17 @@ impl App {
                 PU,
             )
         } else {
-            ("Close window to quit".into(), MUT)
+            (
+                if self.lan.running {
+                    "Check LAN settings before quitting to manage background sharing."
+                } else {
+                    "Close window to quit"
+                }
+                .into(),
+                MUT,
+            )
         };
-        label(f, b.center_x() + 16., y + 268., status, 13., color);
+        label(f, x, y + 300., status, 13., color);
         label(f, x, y + 337., "SAVED LAYOUTS", 12., MUT);
         label(
             f,
