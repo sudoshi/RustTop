@@ -572,11 +572,14 @@ impl App {
     }
     fn columns(&self) -> [f32; 5] {
         let b = self.processes();
+        // Ten monospace digits take about 78 points. Keep a gap even when
+        // the CPU divider is at its rightmost position.
+        let pid = b.x + b.width * 0.806;
         [
             b.x + 18.,
             b.x + b.width * 0.474,
-            b.x + b.width * 0.67,
-            b.x + b.width * 0.806,
+            (b.x + b.width * 0.67).min(pid - 81.),
+            pid,
             b.x + b.width - 18.,
         ]
     }

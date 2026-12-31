@@ -99,6 +99,29 @@ fn resize_preserves_hit_targets_trace_gap_and_mini_restore() {
 }
 
 #[test]
+fn narrow_process_table_keeps_ten_digit_pids_clear_of_memory() {
+    let mut a = app();
+    let _ = a.update(Msg::Reading(Arc::new(sample(500, 50.))));
+    for size in [FULL, Size::new(1024., 650.), Size::new(1623., 860.)] {
+        let _ = a.update(Msg::Resize(size));
+        for split in [SPLIT, MAX_SPLIT] {
+            a.split = split;
+            let cols = a.columns();
+            if split == SPLIT {
+                let b = a.processes();
+                assert_eq!(cols[2], b.x + b.width * 0.67);
+            }
+            assert!(cols[3] - cols[2] >= 81.);
+            assert!(cols[2] - cols[1] >= 100.);
+            for j in [2, 3] {
+                let _ = a.update(Msg::Down(p(cols[j] - 10., ROW_TOP - 17.)));
+                assert_eq!(a.sort, j);
+            }
+        }
+    }
+}
+
+#[test]
 fn scrolled_selection_follows_identity_across_sort_changes_and_pid_reuse() {
     let mut a = app();
     let mut s = sample(500, 0.);
