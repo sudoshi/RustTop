@@ -1,17 +1,31 @@
 # RustTop roadmap
 
-**Proposed on December 31, 2026** · [Current capabilities](README.md) · [Long-term technical backlog](docs/plans/RUSTTOP-V2.0-PLAN.md)
+**Development through 1.0.0 · December 31, 2026** · [Capabilities](README.md) · [Verification](docs/1.0-verification.md) · [Long-term ideas](docs/plans/RUSTTOP-V2.0-PLAN.md)
 
-The next release should answer one question well. **When the machine slowed down, which processes changed most?** Keep the live dashboard easy to scan. Put the explanation one click away in the flight recorder.
+When a machine slows down, which processes changed most? RustTop keeps the live dashboard easy to scan and puts the evidence in the flight recorder. From 0.5 to 1.0 the work moved from explaining a spike to saving the session, following individual processes and verifying a desktop release across three operating systems.
 
-This is the proposed delivery order. The older v2 plan remains a source of ideas, and the original v0.2 checklist is archived below. Version numbers express sequencing and carry no release dates.
+## Version checkpoints
+
+Each version has a separate development branch and a review by Claude and Agy. The next branch starts at the preceding reviewed commit. The links show the native tests of matching source snapshots on a temporary QA branch. These are local development checkpoints. Distribution through GitHub Releases is a separate step.
+
+| Version | Local branch | Tested code | Native checks |
+| --- | --- | --- | --- |
+| 0.5.0 | `feat/spike-detective` | `4a6fce3` | [Spike evidence and alerts](https://github.com/sudoshi/RustTop/actions/runs/53002456410) |
+| 0.5.1 | `feat/0.5.1-event-reports` | `7f23821` | [Report preview and export](https://github.com/sudoshi/RustTop/actions/runs/53004003218) |
+| 0.6.0 | `feat/0.6.0-recordings` | `1ddc2b7` | [Recording and replay](https://github.com/sudoshi/RustTop/actions/runs/53007536562) |
+| 0.7.0 | `feat/0.7.0-process-inspector` | `7fa230f` | [Inspector, grouping and watches](https://github.com/sudoshi/RustTop/actions/runs/53009648128) |
+| 0.8.0 | `feat/0.8.0-desktop` | `d5f34fb` | [Preferences and desktop integration](https://github.com/sudoshi/RustTop/actions/runs/53012925223) |
+| 0.9.0 | `feat/0.9.0-hardware` | `0e0dd67` | [Hardware, containers and build comparisons](https://github.com/sudoshi/RustTop/actions/runs/53017498126) |
+| 1.0.0 | `feat/1.0.0-stable` | `1763570` | [Keyboard access, text readings, memory and installers](https://github.com/sudoshi/RustTop/actions/runs/53025023881) |
+
+Read the [performance results](docs/recorder-performance.md) and [platform matrix](docs/platform-capability-matrix.md) for measured costs and limits. The milestones below retain the original acceptance criteria.
 
 ## Starting point before 0.5.0
 
-- The 0.4.1 dashboard already has Mini, movable panels, process tracking and an in-memory recorder covering 5, 15 or 60 minutes. The CLI can export snapshots and incident bundles. Those files do not restore a dashboard session.
-- The [recorder](src/dashboard/history.rs) detects short events independently of the [alert engine](src/alerts.rs). The [API](src/api.rs) tracks sustained alerts across samples. A one-shot export has no prior observations.
-- Full process rows survive for 90 seconds. Older samples can shrink to 64 rows, favoring selection and CPU activity. A memory spike can lose its most useful evidence.
-- The End Process change is on `feat/end-process` at `ec7d822` in the reviewed checkout. Work on 0.5.0 is isolated on `feat/spike-detective` based on this commit. The earlier pull request remains separate.
+- The 0.4.1 dashboard had Mini, movable panels, process tracking and an in-memory recorder covering 5, 15 or 60 minutes. The CLI exported snapshots and incident bundles. Those files could not restore a session.
+- The recorder tracked short events independently of the alert engine. The API tracked sustained alerts across samples. A one-shot export had no prior observations.
+- Full process rows survived for 90 seconds. Older samples kept up to 64 rows, favoring selection and CPU activity. A memory spike could lose its most useful evidence.
+- Work on 0.5.0 started at `ec7d822` on `feat/end-process`. The earlier pull request remains separate.
 
 ## 0.5.0 · Explain CPU and memory spikes
 
@@ -45,7 +59,7 @@ Use one evaluation path for CPU and RAM with adapters for dashboard `Sample` and
 
 | Target | Deliverable | Condition for moving on |
 | --- | --- | --- |
-| 0.5.x | **Export an event report** from the drawer with inline save status. Add `?` for keyboard help. | A user can preview and explicitly save the selected evidence with a versioned format, optional process-name redaction and no command lines or environment. Check the saved report against the displayed event. |
+| 0.5.1 | **Export an event report** from the drawer with inline save status. Add `?` for keyboard help. | A user can preview and explicitly save the selected evidence with a versioned format, optional process-name redaction and no command lines or environment. Check the saved report against the displayed event. |
 | 0.6 | **Save and reopen a recording** with its timeline, event evidence and gaps. Add comparison between selected times. | Round-trip a fixture, reject corrupt or unsupported archives gracefully and verify that replay cannot notify or control live processes. For arbitrary comparisons, retain a bounded mix of CPU, memory and I/O leaders plus the selected process. Label incomplete comparisons. |
 | 0.7 | **Process inspector and app grouping.** Expand helpers, follow a watchlist and compare readings after a process ends. | Verify parent identity, restarts, missing counters and shared-memory caveats. Keep actions scoped to a single confirmed live process. Add disk and network rankings only where measured. |
 | 0.8 | **Everyday desktop use.** Preferences, saved layouts, accessible palettes, opt-in notifications with snooze, menu bar or tray and compact laptop battery status. | Verify one notification per episode, graceful fallback without tray or battery, and predictable window restore and quit on each OS. |
@@ -54,19 +68,13 @@ Use one evaluation path for CPU and RAM with adapters for dashboard `Sample` and
 
 After 1.0, evaluate read-only remote monitoring and a mobile companion, longer-term growth and baseline analysis, and optional Spaghetti interactions. Keep remote access opt-in and treat memory growth as a trend requiring investigation.
 
-## Implementation responsibilities
+## Review and design
 
-| Owner | Scope | Handoff |
-| --- | --- | --- |
-| Codex, lead | Shared CPU and RAM policy, recorder history, evidence calculation, dashboard wiring and integration checks | Supply synthetic fixtures and a read-only view model first. Own shared entry points and final review. |
-| Claude | Alert policy design and compatibility review during planning | Codex implemented the alert rules and parity tests in this iteration. |
-| Agy | Contextual event view, keyboard navigation, accessibility and interaction tests | Develop against fixtures, then verify the integrated view at small and large sizes. |
+Codex led integration, implemented the shared alert policy and ran the native checks. Claude reviewed the data model, platform behavior and compatibility. Agy implemented the original event drawer and reviewed the interface and interaction paths. Both reviewed the version commits and follow-up corrections.
 
-Keep the 0.4.1 dashboard as the visual reference. Preserve the dark surfaces, typography, gauge bands, restrained accents and default layout. Keep new views contextual and accessibility options opt-in.
+The 0.4.1 dashboard is the visual reference. The original dark surfaces, typography, gauge bands, restrained accents and default layout remain in place. New views open in context. Alternate palettes and desktop integrations are opt-in.
 
-The 0.5.0 implementation is local. [Recorder measurements](docs/recorder-performance.md) compare it with the previous dashboard. The 0.5.1 checkpoint adds event report preview, explicit JSON export, name redaction and keyboard help. The 0.6.0 checkpoint adds private recording files, read-only replay and comparisons between two readings. The 0.7.0 checkpoint adds the process inspector, expandable parent groups, per-process rankings and session watchlists. The 0.8.0 checkpoint adds optional desktop notifications and a tray menu, saved layouts, accessible palettes and battery status. The 0.9.0 checkpoint adds [GPU selection and platform sensors](docs/gpu-support-matrix.md), local build comparisons and optional Linux container groups.
-
-## How we will verify the first release
+## Original spike investigation checks
 
 | Scenario | Pass condition |
 | --- | --- |

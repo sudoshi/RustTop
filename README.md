@@ -28,7 +28,9 @@ RustTop is a desktop system monitor for Linux, macOS, and Windows. It pairs a GP
 
 RustTop opens the live dashboard at 1,623 × 860 points on first launch, excluding the title bar. It remembers later resizes. CPU threads are on the left, CPU, RAM and GPU gauges sit above network activity in the middle, and processes, thermals and storage are on the right. Resize the window to scale text and charts together. Extra vertical space adds process rows. The gaps between panels are 20% transparent by default.
 
-The dashboard is the only interface on Linux, macOS and Windows.
+This checkout targets **1.0.0**. See the [version checkpoints](ROADMAP.md), [platform guide](docs/platform-support.md) and [test results](docs/1.0-verification.md). The [published installers](#current-release) are for the earlier release described below.
+
+To investigate a spike, press `R` to show the recorder, then `[` to visit the latest event. A CPU or memory spike opens **What changed?** with the largest measured increases. **X** previews a shareable report. **L** takes you back to live readings.
 
 ### Live dashboard
 
@@ -38,20 +40,23 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 
 | Control | Action |
 |---|---|
-| `?` or `F1` | Open keyboard help. `Esc` closes the current view. |
+| `?` or `F1` | Open keyboard help. `Tab` switches pages and `Esc` closes the current view. |
+| `F2` | Copy a plain-text reading from the full dashboard. |
 | `M` or `--mini` | Switch to Mini. Press `M` again to restore the full window size. |
 | `F` | Float the dashboard above other windows or pin Mini. |
-| `E` | Rearrange panels and gauges by dragging them. Drag the divider to resize the CPU column. |
+| `E` | Arrange panels, gauges and the CPU divider. Drag them or use `Tab` and the arrow keys. `Backspace` resets the layout. Press `E` again to finish. |
 | `T` | Toggle transparent gaps. |
 | `1` through `4` | Inspect CPU, RAM, GPU or network details. Press `U` to cycle GPUs. |
-| `/` | Filter processes by name or PID. Click a column to sort, scroll to browse, or click a row to follow that process. |
+| `/` | Filter by process name or PID. `Delete` and `Backspace` edit the query. `Enter` accepts the selected match or the first result. |
+| `↑` and `↓` in the table | Select a row and keep it in view. `Page Up`, `Page Down`, `Home` and `End` move farther. Click a row to follow it or scroll to browse. |
+| `S` and `V` in the table | Advance to the next sort column or reverse its order. You can also click a column heading. |
 | `I` | Inspect the selected process. Without a selection, open individual rankings. |
 | `G` or `J` | Show app groups or individual rankings. Use `1`–`4` to choose a metric. |
 | `,` | Open Preferences for layout slots, palettes, the tray and notifications. |
 | `W` | Open the watchlist. In the inspector, `V` adds or removes a watch. |
-| `K` or `Delete` | End the selected process. Confirm with `Enter` or the button; `Esc` cancels. If it keeps running, repeat to force quit. On Windows this always force quits. |
+| `K` or `Delete` | End the selected process. Confirm with `Enter` or the button. `Esc` cancels. If it keeps running, repeat to force quit. On Windows this always force quits. |
 | `Space` | Pause or resume recording. |
-| `R` | Show the recorder and select a 5, 15 or 60 minute window. |
+| `R` | Show or hide the recorder. With the live recorder open, `Y` cycles through 5, 15 and 60 minutes. Shortening the window discards older readings. |
 | Hover or click a chart | Preview a moment or hold it for inspection. |
 | `←` and `→` | Step through recorded samples. |
 | `[` and `]` | Jump between events. CPU and RAM markers open **What changed?** |
@@ -63,7 +68,15 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 
 The recorder starts with a 15-minute window and keeps the full process list for 90 seconds. Older samples keep up to 64 processes, including the selected process and a mix of CPU, memory, disk and network leaders where measured. The buffer remains in memory until you explicitly save a copy. Layout, window size, recorder duration, transparency and motion settings are saved beside the configuration file in `config.dashboard.json`.
 
-### Spike Detective in the 0.5.0 development build
+### Keyboard access and text readings
+
+Press **F2** to copy the live reading or a held sample. Click a chart or step with the arrows to hold a time first. Hover alone only previews it. For clipboard access, leave Mini, Arrange, text filtering and any open tools. The text includes the timestamp, CPU, memory, selected GPU load, available temperatures, battery, transfer rates and process count. It omits process names, PIDs, hardware IDs, mount points and interface names. A trimmed list or a gap is labeled.
+
+For a terminal or text reader, run `rust_top --summary`. To read a recording without opening a window, run `rust_top --replay path/to/file.rusttop --summary`. This prints its last sample. Both commands skip configuration, preferences and the API. The live command waits half a second for counters and accepts `--no-gpu`.
+
+The canvas does not expose individual controls to screen readers. The text summary covers aggregate readings. You can also enlarge the window, disable motion with **A**, or opt into higher contrast and labeled load bands in **Preferences**.
+
+### What changed during a spike
 
 Press **R** and hover over a CPU or RAM marker for a preview. Click the marker to see up to five processes with the largest measured increases. Click again to cycle through events at the same time. Choose a row to follow that process in the charts where readings are available. Press **L** to return to the latest sample. Process controls require live, unpaused readings.
 
@@ -75,13 +88,13 @@ CPU and RAM markers appear once per episode after two seconds at or above the co
 
 **Migration from 0.4.1.** The CPU marker and glow now use the same threshold as CPU alerts. The default moves from 85% to 90%. To restore the earlier marker threshold, set `cpu_percent = 85.0` in the existing `[alerts]` section. This also changes CPU alerts. The RAM default remains 90%.
 
-### Event reports in 0.5.1
+### Event reports
 
 Open **What changed?** and choose **Export** or press **X**. Preview holds that event even when the recorder rolls forward. **N** toggles process names, hidden by default for every report. PIDs and process start times remain in the report. Review them before sharing. No command lines or environment variables are collected for the report.
 
 Press **Enter** or choose **Save JSON** to write a new file in `reports/` beside the configuration file. The saved filename appears in the drawer. Press **C** to copy the full path. **Esc** dismisses the preview. Reports use the `rusttop.event` format and schema version 1. They contain the marker time, effective threshold, baseline, metric and units, measured changes, and process churn. `marker_at` records the sampling date, time and UTC offset in RFC 3339 format. `onset_ms` and `marker_ms` measure elapsed milliseconds from the start of that sampling session. The filename uses the save time. A null baseline means that no earlier comparison was available.
 
-### Recordings and comparisons in 0.6.0
+### Recordings and comparisons
 
 Use **R → Files** or **O**. **S** saves the current buffer, including gaps and original event evidence, to a new `.rusttop` file in `recordings/` beside the configuration. Treat recordings as private. They include process names, PIDs, start times, disk mount points, device and interface names. To share just an event with names hidden, export a report instead.
 
@@ -91,7 +104,7 @@ To compare two times, click the timeline, choose **Mark A**, move to a second re
 
 The `rusttop.recording` format uses gzip-compressed JSON Lines with a schema version 1 header followed by one line per sample. RustTop checks timestamps, ordering, bookmarks and the gzip checksum before switching sessions. The limits are 16,000 samples, 2.5 million process observations, 8 MiB per line and 512 MiB uncompressed. Select a shorter window if a recording exceeds them.
 
-### Process inspector and watchlist in 0.7.0
+### Process inspector and watchlist
 
 Select a row and choose **Inspect** or press **I**. The panel shows process status, start time, verified parent when available, whole-machine CPU share, resident memory, and separate read, write, receive and send rates. The two readings start up to 60 seconds apart. Mark A in the recorder to use a specific earlier sample. Changes are measured from the first reading to the last one observed. Missing measurements stay blank or show a dash.
 
@@ -100,7 +113,7 @@ Select a row and choose **Inspect** or press **I**. The panel shows process stat
 - **J** ranks individuals by CPU, resident memory, combined disk I/O or combined network traffic. Disk rates require an observed counter. Network rates currently require macOS. A group with only some counters shows a lower bound. Trimmed recordings may omit helpers. Older files without parent data show individuals.
 - **Enter** on an individual detail follows that identity in the normal charts. Group and inspector views cannot end processes. Ending a process requires one confirmed selection in the live dashboard.
 
-### Desktop preferences in 0.8.0
+### Desktop preferences
 
 Press **comma** in the full dashboard, or open **? → Preferences**. The **Original** palette keeps the 0.4.1 surfaces and gauge bands. **C** cycles through Original, High contrast and Blue and gold. The two alternatives also label load bands with words. **A** turns gauge motion on or off and **T** toggles transparency.
 
@@ -111,7 +124,7 @@ Press **comma** in the full dashboard, or open **? → Preferences**. The **Orig
 
 Preferences save automatically beside the configuration file. A standalone `--replay` session leaves those files alone, disables the tray and never starts live monitoring.
 
-### Hardware and developer tools in 0.9.0
+### Hardware and developer tools
 
 Press **3** for GPU details, then **U** or **Next** to choose another adapter. The gauge, temperatures, history, averages and replay follow its ID. Cards with the same name stay separate. A missing counter appears as a dash. Press **1** for CPU details, including performance and efficiency core counts when macOS provides them. See [GPU and sensor coverage](docs/gpu-support-matrix.md) for device limits and [API changes](docs/api.md#gpu-and-sensor-fields) for nullable measurements.
 
@@ -130,7 +143,9 @@ RustTop runs the program after `--` directly and returns its exit code when avai
 
 ## Current Release
 
-Version `v0.4.1` makes the live dashboard the only interface on every platform. The Classic interface and its `--classic` option have been removed. Existing configuration files still load, and settings that applied only to Classic are ignored.
+The published release at the time of the 1.0 checks is [v0.4.1](https://github.com/sudoshi/RustTop/releases/tag/v0.4.1). To try the newer features, build this checkout from source. The 1.0 installer tests use disposable copies. No 1.0 download has been published.
+
+The dashboard keeps the 0.4.1 layout and colors by default. Existing configuration files still load. Settings for the retired Classic interface are ignored.
 
 Choose a package for your platform on the [GitHub Releases page](https://github.com/sudoshi/RustTop/releases).
 
@@ -147,9 +162,12 @@ Choose a package for your platform on the [GitHub Releases page](https://github.
 - **Network** - Current and historical receive and transmit rates.
 - **Processes** - Sort, filter, scroll, end a process or follow it through recorded samples.
 - **Thermals and storage** - Temperatures where the system exposes them, capacity and disk throughput.
-- **Flight recorder** - Pause and step back through up to 60 minutes of the current session.
+- **Flight recorder** - Inspect spikes, export evidence, reopen saved recordings and compare two samples.
+- **Inspector** - Expand process families, rank resource use and keep the last readings for up to eight processes after they exit.
+- **Desktop tools** - Save three layouts and opt into a tray, sustained alert notifications or alternate palettes.
+- **Build comparison** - Record and compare elapsed time and whole-machine utilization for two commands.
 - **Exports** - JSON and CSV snapshots, JSONL history samples and incident bundles from the command line.
-- **Optional local API** - Default-off HTTP API with JSON snapshots, active alerts, health checks and Prometheus metrics. Non-loopback binds require a bearer token.
+- **Optional local API** - Default-off HTTP API with JSON snapshots, active alerts, health checks and Prometheus metrics. The server requires a bearer token. Only `/health` is public.
 
 ## Installation
 
@@ -180,13 +198,13 @@ The crate is not published to crates.io yet. Until then, install from GitHub Rel
 
 ### Prerequisites
 
-Rust toolchain:
+The native verification runs use Rust 1.97.1. Install a Rust toolchain with rustup.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-Ubuntu/Debian system dependencies:
+On Ubuntu or Debian, install the development libraries.
 
 ```bash
 sudo apt install -y build-essential pkg-config libfontconfig1-dev \
@@ -198,8 +216,7 @@ macOS requires Xcode Command Line Tools and Rust. Windows release builds use the
 ### Build And Run
 
 ```bash
-git clone https://github.com/sudoshi/RustTop.git
-cd RustTop
+# Run from the root of this checkout.
 cargo build --release --locked
 ./target/release/rust_top
 ```
@@ -207,24 +224,26 @@ cargo build --release --locked
 ### Build A Debian Package
 
 ```bash
-cargo install cargo-deb
+cargo install cargo-deb --locked --version 3.8.0
 cargo build --release --locked
 cargo deb --no-build
-sudo apt install ./target/debian/rust-top_*.deb
+sudo apt install ./target/debian/rust-top_1.0.0-1_amd64.deb
 ```
 
 ### Build A macOS App Bundle
 
-```bash
-./scripts/build-macos-app.sh
+Use a separate test bundle for a local build. This leaves any installed copy in place.
 
-# Or install to /Applications
-./scripts/build-macos-app.sh --install
+```bash
+RUSTTOP_SIGN_IDENTITY=- RUSTTOP_LOCKED=1 ./scripts/build-macos-app.sh </dev/null
+open target/adhoc/RustTop.app
 ```
+
+The script’s `--install` option replaces `/Applications/RustTop.app`. For a distributable build, follow the [DMG instructions](#prepare-the-macos-download).
 
 ## CLI Usage
 
-RustTop can run as a GUI, a one-shot exporter, or a headless API process.
+Run `rust_top --help` for all options. If you built from source, use `./target/release/rust_top` in place of `rust_top`. A launch without flags opens the dashboard unless the configuration enables the headless API.
 
 ```bash
 # GUI
@@ -235,6 +254,10 @@ rust_top --config ./rusttop.toml --interval 500
 
 # Disable GPU collection
 rust_top --no-gpu
+
+# Print one reading, or the last sample of an offline recording
+rust_top --summary
+rust_top --replay path/to/file.rusttop --summary
 
 # Export one snapshot and exit
 rust_top --export-json snapshot.json
@@ -247,21 +270,26 @@ rust_top --record-history
 # Write an incident bundle directory and exit
 rust_top --incident-bundle rusttop-incident
 
-# Start the local API
-rust_top --api --api-addr 127.0.0.1:9977 --api-token local-dev-token
-curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/api/v1/snapshot
-curl -H "Authorization: Bearer local-dev-token" http://127.0.0.1:9977/metrics
+# Set RUSTTOP_API_TOKEN to the same private value in both terminals.
+# In one terminal, start the local API.
+rust_top --api --api-addr 127.0.0.1:9977 --api-token "$RUSTTOP_API_TOKEN"
+
+# In the other terminal, request a snapshot or metrics.
+curl -H "Authorization: Bearer $RUSTTOP_API_TOKEN" http://127.0.0.1:9977/api/v1/snapshot
+curl -H "Authorization: Bearer $RUSTTOP_API_TOKEN" http://127.0.0.1:9977/metrics
 ```
+
+Incident bundles include the host name, process names and a tail of local history if present. Review their contents before sharing. The `--record-history` JSONL file stores snapshots for export. To open a timeline later, save a `.rusttop` file in the [recorder](#recordings-and-comparisons).
 
 ## Configuration
 
-RustTop creates a TOML config automatically when needed. You can also provide one explicitly:
+RustTop creates a TOML config when needed. See [per-platform file locations](docs/platform-support.md#local-files) or choose a path with `--config`.
 
 ```bash
 rust_top --config ./rusttop.toml
 ```
 
-Representative config:
+The following file shows the main settings.
 
 ```toml
 [refresh]
@@ -306,16 +334,26 @@ address = "127.0.0.1:9977"
 src/
 ├── api.rs                     # Default-off local HTTP API and Prometheus endpoint
 ├── alerts.rs                  # Sustained-threshold alert engine
+├── builds.rs                  # Aggregate build measurement and comparison
 ├── config.rs                  # TOML config, CLI, runtime options
+├── desktop.rs                 # Native tray and notification adapters
 ├── export.rs                  # JSON/CSV snapshots, JSONL history, incident bundles
 ├── main.rs                    # Entry point and mode selection
 ├── dashboard/                 # The desktop interface
 │   ├── mod.rs                 # Window, state, input and layout
 │   ├── panels.rs              # Threads, network, thermals, storage and process panels
+│   ├── navigation.rs          # Keyboard control of rows and layout
+│   ├── summary.rs             # Clipboard and command-line text readings
+│   ├── settings.rs            # Palettes, layout slots and desktop options
+│   ├── companion.rs           # Tray and alert state
 │   ├── charts.rs              # Gauges and charts
 │   ├── end.rs                 # Ending the selected process
 │   ├── history.rs             # Flight recorder samples and event markers
+│   ├── devices.rs             # GPU identity, selection and event tracking
+│   ├── overview.rs            # Bounded chart summaries
 │   ├── evidence.rs            # CPU and RAM comparisons at each marker
+│   ├── report.rs              # Redacted event reports
+│   ├── tools.rs               # Help, report preview and contextual input
 │   ├── drawer.rs              # What changed? view and row selection
 │   ├── inspect.rs             # Detail views and recorder controls
 │   ├── archive.rs             # Versioned recording files
@@ -323,6 +361,7 @@ src/
 │   ├── compare.rs             # Comparisons between selected samples
 │   ├── inspector.rs           # Process inspection and rankings
 │   ├── families.rs            # Parent identity and group totals
+│   ├── containers.rs          # Optional Linux container membership
 │   ├── watch.rs               # Bounded watchlist readings
 │   └── live.rs                # Background sampling
 └── metrics/                   # Data collection with no GUI dependencies
@@ -333,6 +372,7 @@ src/
     ├── gpu.rs                 # AMD/NVIDIA/Intel/macOS GPU telemetry
     ├── memory.rs              # RAM and swap metrics
     ├── network.rs             # Interface RX/TX rates
+    ├── pdh.rs                 # Windows performance counters
     ├── process.rs             # Process list and sorting
     ├── sensors.rs             # Thermal component readings
     └── units.rs               # Shared binary byte/rate formatting
@@ -358,20 +398,11 @@ src/
 
 ## Platform Support
 
-| Capability | Linux | macOS | Windows |
-|------------|-------|-------|---------|
-| Desktop UI | Supported | Supported | Experimental |
-| CPU and memory | Supported | Supported | Supported through `sysinfo` |
-| Process table | Supported | Supported | Baseline support |
-| Disk and network | Supported | Supported | Baseline support |
-| Battery | Supported where exposed | Partial | Partial |
-| Sensors | Platform dependent | Platform dependent | Platform dependent |
-| AMD and Intel GPU | DRM sysfs | IOAccelerator where available | DXGI and PDH |
-| NVIDIA GPU | NVML | IOAccelerator where available | NVML or DXGI and PDH |
-| Apple Silicon | — | Performance and efficiency core counts, GPU load and shared memory when exposed | — |
-| Installer | `.deb` | Universal `.dmg` | `.msi` |
+The desktop, recorder, text summaries, process tools, exports and local API run on all three targets. Hardware counters and desktop integration vary. In particular, per-process network rates require macOS and container grouping requires Linux.
 
-See `docs/platform-support.md`, `docs/platform-capability-matrix.md`, and `docs/gpu-support-matrix.md` for deeper detail.
+- [Platform guide and file locations](docs/platform-support.md)
+- [Feature matrix](docs/platform-capability-matrix.md) and [GPU and sensor coverage](docs/gpu-support-matrix.md)
+- [Installation and runtime checks](docs/1.0-verification.md) and [measured overhead](docs/recorder-performance.md)
 
 ## Application icons
 
@@ -393,7 +424,7 @@ cargo deb --no-build
 
 ### Build the Windows installer
 
-On Windows, install the .NET SDK and build the x64 MSI using PowerShell. The packaging script installs a pinned WiX tool under `target/wix`. CI tests installation, the installed file hash, the Start menu target, the application version and removal on a clean runner.
+On Windows, install the .NET SDK and build the x64 MSI using PowerShell. The packaging script installs a pinned WiX tool under `target/wix`. CI checks the installed file hash, Start menu target and notification ID, version, text output, window startup, normal close and removal on a clean runner.
 
 ```powershell
 cargo build --release --locked --target x86_64-pc-windows-msvc
@@ -402,11 +433,13 @@ cargo build --release --locked --target x86_64-pc-windows-msvc
 
 ### Prepare the macOS download
 
-GitHub Actions checks the universal Mac build and its icons. **Only the DEB and MSI are published automatically.** Build the DMG on a signing Mac from the same commit as the tag.
+GitHub Actions mounts a universal test image, verifies the copied app, opens its window and removes it. The ad hoc image ends in `-adhoc.dmg` and stays on the runner. Unsigned images end in `-unsigned.dmg`. Developer ID builds without notarization end in `-unnotarized.dmg`. Test builds refuse to overwrite an existing image or checksum. Only a notarized build can use the distribution filename.
+
+**Only the DEB and MSI are published automatically.** Build the DMG on a signing Mac from the same commit as the tag.
 
 Install a valid Developer ID Application identity in Keychain. Export its public certificate as DER to `signing/developer-id-application-current.cer` in this checkout, or set `RUSTTOP_SIGN_IDENTITY` to the identity's fingerprint. The explicit setting takes priority. When rotating certificates, replace the local public certificate and keep private keys in Keychain. Git ignores `signing/`.
 
-Use a configured `asc` account or set `RUSTTOP_NOTARY_PROFILE` to a `notarytool` Keychain profile. The script signs and notarizes the app and the disk image separately. It verifies both stapled tickets, checks Gatekeeper and validates the mounted app before placing the DMG in `dist/`.
+Use a configured `asc` account or set `RUSTTOP_NOTARY_PROFILE` to a `notarytool` Keychain profile. Install both Rust targets with `rustup target add x86_64-apple-darwin aarch64-apple-darwin`. The script signs and notarizes the app and the disk image separately. It verifies both stapled tickets, checks Gatekeeper and validates the mounted app before placing the DMG in `dist/`.
 
 ```bash
 version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
@@ -445,7 +478,7 @@ ioreg -r -c IOAccelerator -l -w 0 | grep PerformanceStatistics
 **Wayland rendering issue?** Force X11 for a quick comparison:
 
 ```bash
-WAYLAND_DISPLAY= rust_top
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET rust_top
 ```
 
 **Linux icon not showing?** Refresh the icon cache:

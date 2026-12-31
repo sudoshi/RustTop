@@ -19,6 +19,8 @@ Windows firmware can expose ACPI thermal zones. The dashboard labels these readi
 
 ## Collector measurements
 
+See the [1.0 collector measurements](recorder-performance.md#native-collection) and [hosted checks](1.0-verification.md) for the most recent results. The figures below preserve the original 0.9 hardware checkpoint.
+
 Run this test on an otherwise quiet machine. It measures time spent collecting a full dashboard sample, including the slower five-second refreshes. It excludes the wait between samples, the recorder and rendering. Linux includes a third pass with container discovery enabled.
 
 ```sh
