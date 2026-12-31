@@ -84,7 +84,7 @@ impl Cache {
     }
 }
 
-pub(super) fn serve(profile: &Profile, exit: &AtomicBool) -> Result<()> {
+pub(super) fn serve(profile: &Profile, exit: &AtomicBool, gpu_allowed: bool) -> Result<()> {
     let initial = profile.read()?;
     if !initial.enabled {
         return Ok(());
@@ -109,16 +109,68 @@ pub(super) fn serve(profile: &Profile, exit: &AtomicBool) -> Result<()> {
     let worker = cache.clone();
     let sampler = thread::Builder::new()
         .name("lan-sampler".into())
-        .spawn(move || worker.sample(initial.gpu))
+        .spawn(move || worker.sample(initial.gpu && gpu_allowed))
         .map_err(io)?;
-    let _ready = profile.lease("running")?.ok_or("Agent not ready")?;
-    let result = serve_loop(profile, exit, listener, &cache);
+    let ready = profile.ready();
+    let result = match &ready {
+        Ok(_) => serve_loop(profile, exit, listener, &cache),
+        Err(error) => Err(error.clone()),
+    };
     if let Ok(mut guard) = cache.inner.lock() {
         guard.closed = true;
         cache.changed.notify_one();
     }
     let _ = sampler.join();
     result
+}
+
+// Pause accepts while the account settings are unavailable. Existing
+// workers separately recheck authorization before returning any readings.
+fn refresh_state(profile: &Profile) -> Result<State> {
+    let mut state = profile.read()?;
+    if state.enabled && !state.background && profile.lease("window")?.is_some() {
+        state = profile.change(|s| {
+            if !s.background {
+                s.stop()
+            }
+            Ok(s.clone())
+        })?;
+    }
+    if state
+        .invitation
+        .as_ref()
+        .is_some_and(|i| i.remaining() == 0)
+    {
+        profile.change(|s| {
+            if s.invitation.as_ref().is_some_and(|i| i.remaining() == 0) {
+                s.invitation = None;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(state)
+}
+
+fn with_retry<T>(mut op: impl FnMut() -> Result<T>) -> Result<T> {
+    for _ in 0..3 {
+        if let Ok(value) = op() {
+            return Ok(value);
+        }
+        thread::sleep(Duration::from_millis(125));
+    }
+    op()
+}
+
+fn accept_pause(kind: std::io::ErrorKind) -> Option<Duration> {
+    use std::io::ErrorKind::*;
+    match kind {
+        WouldBlock => Some(Duration::from_millis(80)),
+        Interrupted | ConnectionAborted | ConnectionReset | TimedOut | ConnectionRefused
+        | NetworkDown | NetworkUnreachable | HostUnreachable => Some(Duration::from_millis(40)),
+        InvalidInput | Unsupported | PermissionDenied => None,
+        // Resource exhaustion and platform-specific transient errors.
+        _ => Some(Duration::from_millis(400)),
+    }
 }
 
 fn serve_loop(
@@ -133,30 +185,9 @@ fn serve_loop(
     let mut connections: Vec<thread::JoinHandle<()>> = Vec::new();
     while !exit.load(Ordering::Acquire) {
         if refresh.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(500)) {
-            let state = profile.read()?;
+            let state = with_retry(|| refresh_state(profile))?;
             if !state.enabled {
                 break;
-            }
-            if !state.background && profile.lease("window")?.is_some() {
-                profile.change(|s| {
-                    if !s.background {
-                        s.stop()
-                    }
-                    Ok(())
-                })?;
-                break;
-            }
-            if state
-                .invitation
-                .as_ref()
-                .is_some_and(|i| i.remaining() == 0)
-            {
-                profile.change(|s| {
-                    if s.invitation.as_ref().is_some_and(|i| i.remaining() == 0) {
-                        s.invitation = None;
-                    }
-                    Ok(())
-                })?;
             }
             let desired = (state.discoverable && !state.loopback).then(|| state.name.clone());
             if advertised
@@ -187,21 +218,26 @@ fn serve_loop(
                 }
                 let profile = profile.clone();
                 let cache = cache.clone();
-                connections.push(
+                if let Ok(worker) =
                     thread::Builder::new()
                         .name("lan-reading".into())
                         .spawn(move || {
                             // No packet contents, socket addresses or pairing errors in logs.
                             let _ = protocol::respond(stream, &profile, &cache);
                         })
-                        .map_err(io)?,
-                );
+                {
+                    connections.push(worker);
+                } else {
+                    thread::sleep(Duration::from_millis(100));
+                }
             }
             Ok(_) => (),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(80))
+            Err(e) => {
+                let Some(pause) = accept_pause(e.kind()) else {
+                    return Err(io(e));
+                };
+                thread::sleep(pause)
             }
-            Err(e) => return Err(io(e)),
         }
     }
     Ok(())
@@ -226,9 +262,13 @@ pub(super) fn prepare(
 
 /// Start the same binary without inheriting terminal streams. Readiness is
 /// signaled by the listener's OS lock, not just a successful process spawn.
-pub fn start(profile: &Profile, configure: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
+pub fn start(
+    profile: &Profile,
+    gpu_allowed: bool,
+    configure: impl FnOnce(&mut State) -> Result<()>,
+) -> Result<()> {
     let _control = prepare(profile, configure)?;
-    let result = spawn(profile);
+    let result = spawn(profile, gpu_allowed);
     if result.is_err() {
         profile.change(|s| {
             s.stop();
@@ -238,7 +278,19 @@ pub fn start(profile: &Profile, configure: impl FnOnce(&mut State) -> Result<()>
     result
 }
 
-fn spawn(profile: &Profile) -> Result<()> {
+#[cfg(windows)]
+pub(super) fn resume(profile: &Profile) -> Result<()> {
+    // The Run entry is a short-lived launcher. The actual agent starts
+    // detached from the console with CREATE_NO_WINDOW below.
+    let _control = profile.lease("control")?.ok_or("Agent settings are busy")?;
+    let s = profile.read()?;
+    if s.login && s.enabled && s.background && !profile.running() {
+        spawn(profile, true)?;
+    }
+    Ok(())
+}
+
+fn spawn(profile: &Profile, gpu_allowed: bool) -> Result<()> {
     #[cfg(windows)]
     if profile.system {
         return super::windows_service::start(profile);
@@ -251,9 +303,31 @@ fn spawn(profile: &Profile) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if !gpu_allowed {
+        command.arg("--skip-gpu");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::{
+            Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE},
+            System::Console::{
+                GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+            },
+        };
+        // A shell or installer may have given the launcher inheritable
+        // pipes. Redirecting the three child streams alone does not prevent
+        // a spare inherited handle from keeping the caller waiting for EOF.
+        for slot in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: only clear the inheritance flag on this process's
+            // standard handles. We own none of them and close none of them.
+            unsafe {
+                let handle = GetStdHandle(slot);
+                if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                    SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+                }
+            }
+        }
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     #[cfg(unix)]
@@ -296,4 +370,40 @@ pub fn stop(profile: &Profile) -> Result<()> {
         thread::sleep(Duration::from_millis(60));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn transient_accept_failures_and_brief_settings_outages_are_recoverable() {
+        for kind in [
+            ErrorKind::ConnectionReset,
+            ErrorKind::ConnectionAborted,
+            ErrorKind::Interrupted,
+            ErrorKind::WouldBlock,
+        ] {
+            assert!(accept_pause(kind).is_some());
+        }
+        assert!(accept_pause(ErrorKind::InvalidInput).is_none());
+        let mut attempts = 0;
+        let retry = with_retry(|| {
+            attempts += 1;
+            if attempts == 2 {
+                Ok(17)
+            } else {
+                Err("busy".into())
+            }
+        });
+        assert_eq!(retry, Ok(17));
+        let mut attempts = 0;
+        let persistent = with_retry::<()>(|| {
+            attempts += 1;
+            Err("unreadable".into())
+        });
+        assert!(persistent.is_err());
+        assert_eq!(attempts, 4);
+    }
 }

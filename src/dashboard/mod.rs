@@ -767,7 +767,11 @@ impl App {
             } else {
                 Subscription::none()
             },
-            keyboard::on_key_press(tools::keypress),
+            if self.lan.open {
+                iced::event::listen_with(machines::keypress)
+            } else {
+                keyboard::on_key_press(tools::keypress)
+            },
         ])
     }
     fn view(&self) -> Element<'_, Msg> {

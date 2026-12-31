@@ -21,12 +21,22 @@ def run_checks(binary, root, service=False, tray=False):
             cmd = [binary, "agent", "--system", *args[1:]]
         else:
             cmd = [binary, "--config", root / f"{profile}.toml", *args]
-        p = subprocess.run(cmd, input=entry or "", capture_output=True,
-                           text=True, encoding="utf-8", timeout=20)
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            stdout, stderr = p.communicate(input=entry or "", timeout=20)
+        except subprocess.TimeoutExpired:
+            # Do not wait for EOF again if a detached process inherited a
+            # pipe. The outer finally still stops the disposable agent.
+            if p.poll() is None:
+                p.kill()
+                p.wait(timeout=5)
+                raise RuntimeError(f"{args[:2]} did not exit on time") from None
+            raise RuntimeError(f"{args[:2]} exited but a child retained a pipe") from None
         # Never print a pairing code or the telemetry payload, even on failure.
         if (p.returncode == 0) != success:
-            raise RuntimeError(f"{args[:2]} returned {p.returncode}: {p.stderr[:250]}")
-        return p.stdout.strip()
+            raise RuntimeError(f"{args[:2]} returned {p.returncode}: {stderr[:250]}")
+        return stdout.strip()
 
     assert "Stopped" in rust("agent", "agent", "status")
     assert not list(root.iterdir())
@@ -52,6 +62,7 @@ def run_checks(binary, root, service=False, tray=False):
         return paired.split()[0]
 
     try:
+        print("LAN_START", "service" if service else "account", "tray" if tray else "headless", flush=True)
         agent("start", "--loopback", "--gpu", "off", "--name", "Lab machine",
               "--interval", "1", "--port", port, "--tray", "on" if tray else "off")
         assert "Local only" in agent("status")

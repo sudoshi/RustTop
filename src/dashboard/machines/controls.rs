@@ -90,14 +90,15 @@ impl Network {
             out.push(Control {
                 action,
                 area,
-                active: enabled && !self.working,
+                active: enabled
+                    && !self.working
+                    && (self.confirm.is_none() || matches!(action, Confirm | Cancel)),
             })
         };
         let right = size.width - 16.;
         if self.confirm.is_some() {
             add(Cancel, r(right - 290., size.height - 64., 122., 34.), true);
             add(Confirm, r(right - 158., size.height - 64., 140., 34.), true);
-            return out;
         }
         for (i, p) in [
             super::Page::Board,
@@ -116,7 +117,7 @@ impl Network {
         }
         add(Close, r(right - 96., 15., 96., 34.), true);
         let (count, n) = self.pages(size);
-        if count > n {
+        if count > n && self.confirm.is_none() {
             add(
                 Prev,
                 r(right - 244., size.height - 64., 108., 34.),
@@ -333,7 +334,7 @@ impl Network {
                 K::Character("2") => Some(Action::Page(Page::Add)),
                 K::Character("3") => Some(Action::Page(Page::Share)),
                 K::Character("4") => Some(Action::Page(Page::Access)),
-                K::Character("t") if self.page == Page::Board => Some(if self.trends {
+                K::Character("t" | "T") if self.page == Page::Board => Some(if self.trends {
                     Action::Bars
                 } else {
                     Action::Trends
@@ -429,12 +430,7 @@ impl Network {
                 }
                 let gpu = self.gpu_allowed;
                 return self.work(move |p| {
-                    lan::start(&p, |s| {
-                        if !gpu {
-                            s.gpu = false;
-                        }
-                        Ok(())
-                    })?;
+                    lan::start(&p, gpu, |_| Ok(()))?;
                     Ok(Done::Saved(
                         "Sharing is on. Create a code to connect a viewer.",
                     ))

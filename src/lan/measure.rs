@@ -29,7 +29,6 @@ impl Pressure {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Storage {
     pub free: u64,
     pub total: u64,
@@ -41,7 +40,7 @@ impl Storage {
     pub fn fullest(disks: &[DiskInfo]) -> Option<Self> {
         disks
             .iter()
-            .filter(|d| d.total_space > 0 && d.available_space <= d.total_space)
+            .filter(|d| !d.read_only && d.total_space > 0 && d.available_space <= d.total_space)
             .map(|d| Self {
                 free: d.available_space,
                 total: d.total_space,
@@ -55,7 +54,6 @@ impl Storage {
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Reading {
     pub ram: Option<f32>,
     pub pressure: Option<Pressure>,
@@ -201,6 +199,7 @@ mod tests {
         assert_eq!(accelerator(gpus.iter().rev()), (Some(92.), None));
         assert_eq!(accelerator([Gpu::default()].iter()), (None, None));
         let disk = |free, total| DiskInfo {
+            read_only: false,
             mount_point: "private-mount".into(),
             total_space: total,
             available_space: free,
@@ -210,7 +209,15 @@ mod tests {
             read_rate: 10,
             write_rate: 10,
         };
-        let storage = Storage::fullest(&[disk(0, 0), disk(30, 100), disk(100, 1000)]);
+        let storage = Storage::fullest(&[
+            disk(0, 0),
+            disk(30, 100),
+            disk(100, 1000),
+            DiskInfo {
+                read_only: true,
+                ..disk(0, 100)
+            },
+        ]);
         let r = Reading {
             storage,
             network: Some([0, 12]),

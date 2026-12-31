@@ -207,7 +207,7 @@ fn window_only_sharing_stops_when_the_dashboard_lease_is_dropped() {
     let flag = Arc::new(AtomicBool::new(false));
     let exit = flag.clone();
     let profile = p.clone();
-    let worker = std::thread::spawn(move || agent::serve(&profile, &exit));
+    let worker = std::thread::spawn(move || agent::serve(&profile, &exit, true));
     let start = Instant::now();
     while !p.running() && start.elapsed() < Duration::from_secs(4) {
         std::thread::sleep(Duration::from_millis(25));
@@ -221,4 +221,66 @@ fn window_only_sharing_stops_when_the_dashboard_lease_is_dropped() {
     flag.store(true, std::sync::atomic::Ordering::Release);
     worker.join().unwrap().unwrap();
     assert!(running && !p.running() && !p.read().unwrap().enabled);
+}
+
+#[test]
+fn simultaneous_readers_observe_complete_updates_and_never_signal_false_readiness() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = Profile::new(&dir.path().join("shared.toml"));
+    p.change(|s| {
+        s.name = "Host 1".into();
+        s.interval = 1;
+        Ok(())
+    })
+    .unwrap();
+    drop(p.ready().unwrap());
+    let start = std::sync::Barrier::new(5);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                start.wait();
+                for _ in 0..35 {
+                    let state = p.read().unwrap();
+                    assert_eq!(state.name, format!("Host {}", state.interval));
+                    assert!(!p.running());
+                }
+            });
+        }
+        start.wait();
+        for i in 0..20 {
+            p.change(|s| {
+                s.interval = INTERVALS[i % 4];
+                s.name = format!("Host {}", s.interval);
+                Ok(())
+            })
+            .unwrap();
+        }
+    });
+    let _ready = p.ready().unwrap();
+    assert!(p.running());
+}
+
+#[test]
+fn a_verified_move_does_not_restore_a_forgotten_machine_or_overwrite_a_new_pair() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = Profile::new(&dir.path().join("viewer.toml"));
+    let machine = test_machine(1);
+    let mut host = machine.host.clone();
+    host.name = "New alias".into();
+    let changed = address("10.39.0.7:10000").unwrap();
+    profile.change(|s| s.remember(machine.clone())).unwrap();
+    profile.update_machine(&machine, changed, &host).unwrap();
+    let current = profile.read().unwrap().machines.into_iter().next().unwrap();
+    assert_eq!(current.addr, changed);
+    assert_eq!(current.host.name, "New alias");
+    assert!(profile.update_machine(&machine, changed, &host).is_err());
+    assert!(profile
+        .update_machine(&current, machine.addr, &test_machine(2).host)
+        .is_err());
+    profile.forget(&host.id).unwrap();
+    assert!(profile
+        .update_machine(&current, machine.addr, &host)
+        .is_err());
+    profile.change(|s| s.remember(test_machine(1))).unwrap();
+    assert!(profile.update_machine(&machine, changed, &host).is_err());
 }

@@ -5,11 +5,11 @@ use super::*;
 use std::{fs, io::Write, path::PathBuf};
 use std::{path::Path, sync::atomic::AtomicBool};
 
-pub fn serve(profile: Profile) -> Result<()> {
+pub fn serve(profile: Profile, gpu_allowed: bool) -> Result<()> {
     if profile.read()?.tray {
-        return tray::serve(profile);
+        return tray::serve(profile, gpu_allowed);
     }
-    agent::serve(&profile, &AtomicBool::new(false))
+    agent::serve(&profile, &AtomicBool::new(false), gpu_allowed)
 }
 
 pub fn login(profile: &Profile, enable: bool) -> Result<()> {
@@ -126,9 +126,22 @@ fn install(exe: &Path, enable: bool) -> Result<()> {
         Ok(())
     };
     if enable {
+        let previous = if path.is_file() && fs::metadata(&path).map_err(io)?.len() < 16384 {
+            Some(fs::read_to_string(&path).map_err(io)?)
+        } else {
+            None
+        };
         manage(&path, &unit, marker, true)?;
-        ctl("daemon-reload")?;
-        ctl("enable")
+        ctl("daemon-reload")
+            .and_then(|_| ctl("enable"))
+            .inspect_err(|_| {
+                if let Some(old) = previous {
+                    let _ = manage(&path, &old, marker, true);
+                } else {
+                    let _ = manage(&path, &unit, marker, false);
+                }
+                let _ = ctl("daemon-reload");
+            })
     } else {
         if path.exists() {
             ctl("disable")?;

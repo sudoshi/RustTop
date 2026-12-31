@@ -27,8 +27,9 @@ if ($LASTEXITCODE -or !(Test-Path $msi)) { throw 'WiX failed to build RustTop' }
 
 if ($TestInstall) {
     $installed = Join-Path $env:ProgramFiles 'RustTop/rust_top.exe'
+    $state = Join-Path $env:ProgramFiles 'RustTop/AgentState'
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'RustTop.lnk'
-    if ($env:RUSTTOP_TEST_RUNNER -ne 'github-hosted' -or (Test-Path $installed) -or (Test-Path $shortcut) -or
+    if ($env:RUSTTOP_TEST_RUNNER -ne 'github-hosted' -or (Test-Path $installed) -or (Test-Path $shortcut) -or (Test-Path $state) -or
         (Get-Service -Name RustTopLan -ErrorAction SilentlyContinue)) {
         throw 'Install testing requires a clean GitHub-hosted runner'
     }
@@ -62,6 +63,8 @@ if ($TestInstall) {
         if ($LASTEXITCODE) { throw 'Installed LAN user agent test failed' }
         python "$PSScriptRoot/check-lan.py" $installed --service
         if ($LASTEXITCODE) { throw 'Installed LAN service test failed' }
+        if (!(Test-Path "$state/settings.bin")) { throw 'Missing service settings' }
+        if (!(Get-Acl $state).AreAccessRulesProtected) { throw 'Service folder ACL inherited' }
         (Get-Service RustTopLan).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15))
         if ((Get-Service RustTopLan).StartType -ne 'Manual') { throw 'Sharing still enabled at boot' }
         Write-Output 'MSI_LAN tested opt-in LocalService, user pairing, readings, revocation and stop'
@@ -92,7 +95,7 @@ if ($TestInstall) {
     } finally {
         Invoke-RustTopInstaller 'x'
     }
-    if ((Test-Path $installed) -or (Test-Path $shortcut) -or
+    if ((Test-Path $installed) -or (Test-Path $shortcut) -or (Test-Path "$state/settings.bin") -or
         (Get-Service -Name RustTopLan -ErrorAction SilentlyContinue)) { throw 'Uninstall left files or service behind' }
     Write-Output 'Uninstall removed the executable and shortcut'
 }

@@ -53,7 +53,7 @@ fn run(_: Vec<OsString>) {
         return;
     }
     if Profile::service()
-        .and_then(|p| agent::serve(&p, &exit))
+        .and_then(|p| agent::serve(&p, &exit, true))
         .is_err()
     {
         status.exit_code = ServiceExitCode::ServiceSpecific(1);

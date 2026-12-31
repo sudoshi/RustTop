@@ -171,8 +171,9 @@ struct Receipt {
     host: Host,
     grant: Grant,
 }
+// Additive fields are accepted within a version. Identity, ranges and
+// the protocol version are still checked after authenticated decoding.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub version: u8,
     pub host: Host,
@@ -233,20 +234,45 @@ pub fn pair(profile: &Profile, addr: Address, code: &str, expected: Option<&str>
     Ok(receipt.host)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadError {
+    Offline,
+    CheckPairing,
+    Incompatible,
+}
+impl From<ReadError> for String {
+    fn from(value: ReadError) -> Self {
+        match value {
+            ReadError::Offline => "Machine unavailable. Check sharing and the network.",
+            ReadError::CheckPairing => {
+                "Could not verify the connection. Check the address and pair again if needed."
+            }
+            ReadError::Incompatible => {
+                "Incompatible reading. Check the RustTop version on both machines."
+            }
+        }
+        .to_owned()
+    }
+}
+
+pub type Fetch = std::result::Result<Option<Snapshot>, ReadError>;
+
 /// None is an authenticated agent still warming up its sensors.
-pub fn fetch(machine: &Machine, addr: Address) -> Result<Option<Snapshot>> {
-    let mut wire = Wire::connect(addr)?;
+pub fn fetch(machine: &Machine, addr: Address) -> Fetch {
+    let mut wire = Wire::connect(addr).map_err(|_| ReadError::Offline)?;
     let header = [READ, machine.grant.id.as_bytes()].concat();
-    wire.send(&header)?;
-    let mut channel = wire.authenticate(true, &header, &machine.grant.secret.0)?;
-    channel.send(b"snapshot")?;
-    let data = channel.recv()?;
+    wire.send(&header).map_err(|_| ReadError::Offline)?;
+    let mut channel = wire
+        .authenticate(true, &header, &machine.grant.secret.0)
+        .map_err(|_| ReadError::CheckPairing)?;
+    channel.send(b"snapshot").map_err(|_| ReadError::Offline)?;
+    let data = channel.recv().map_err(|_| ReadError::Offline)?;
     if data.as_slice() == b"waiting" {
         return Ok(None);
     }
-    let snapshot: Snapshot = serde_json::from_slice(&data).map_err(|_| INVALID)?;
+    let snapshot: Snapshot = serde_json::from_slice(&data).map_err(|_| ReadError::Incompatible)?;
     if !snapshot.valid(machine) {
-        return Err(INVALID.into());
+        return Err(ReadError::Incompatible);
     }
     Ok(Some(snapshot))
 }
@@ -333,6 +359,29 @@ pub(super) fn respond(stream: TcpStream, profile: &Profile, cache: &Cache) -> Re
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    #[test]
+    fn additive_readings_keep_identity_ranges_and_version_checks() {
+        let machine = test_machine(1);
+        let mut frame = serde_json::json!({
+            "version":VERSION, "host":machine.host,"interval":2,"serial":100,"age_ms":3,
+            "reading":{"cpu":32.0,"storage":{"free":1024,"total":4096,"future":"ignored"},
+                       "future_metric":42}, "future_field":true
+        });
+        frame["host"]["future"] = serde_json::json!("test");
+        let mut parsed: Snapshot = serde_json::from_value(frame).unwrap();
+        assert!(parsed.valid(&machine));
+        assert_eq!(parsed.reading.cpu, Some(32.));
+        assert_eq!(parsed.reading.storage.unwrap().used(), 75.);
+        assert!(!serde_json::to_string(&parsed).unwrap().contains("future"));
+        parsed.version += 1;
+        assert!(!parsed.valid(&machine));
+        parsed.version = VERSION;
+        parsed.reading.cpu = Some(101.);
+        assert!(!parsed.valid(&machine));
+        parsed.reading.cpu = None;
+        parsed.host.id = new_id();
+        assert!(!parsed.valid(&machine));
+    }
     #[test]
     fn paired_channel_roundtrip() {
         let s = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

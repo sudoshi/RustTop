@@ -56,6 +56,14 @@ jobs:
       - name: Verify loopback agent and viewer
         run: cargo build --locked && python3 scripts/check-lan.py target/debug/rust_top
 
+      - name: Verify isolated Linux user service settings
+        run: python3 scripts/check-lan-startup.py target/debug/rust_top
+
+      - name: Verify discovery and readings over an isolated virtual link
+        env:
+          RUSTTOP_TEST_RUNNER: ${{ runner.environment }}
+        run: python3 scripts/check-lan-namespaces.py target/debug/rust_top
+
       - name: Check diff hygiene
         run: git diff --check
 
@@ -94,6 +102,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check-lan.py target/debug/rust_top.exe
 
+      - name: Verify Windows per-account startup and opt-out
+        env:
+          RUSTTOP_TEST_RUNNER: ${{ runner.environment }}
+        run: python scripts/check-lan-startup.py target/debug/rust_top.exe
+
   check-macos:
     runs-on: macos-latest
 
@@ -125,3 +138,6 @@ jobs:
 
       - name: Verify loopback agent and viewer
         run: cargo build --locked && python3 scripts/check-lan.py target/debug/rust_top
+
+      - name: Verify the LaunchAgent in a temporary home
+        run: python3 scripts/check-lan-startup.py target/debug/rust_top

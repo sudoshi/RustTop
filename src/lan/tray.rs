@@ -98,7 +98,7 @@ impl ApplicationHandler for AgentMenu {
     }
 }
 
-pub(super) fn serve(profile: Profile) -> Result<()> {
+pub(super) fn serve(profile: Profile, gpu_allowed: bool) -> Result<()> {
     let mut builder = EventLoop::builder();
     #[cfg(target_os = "macos")]
     {
@@ -109,14 +109,14 @@ pub(super) fn serve(profile: Profile) -> Result<()> {
             .with_default_menu(false);
     }
     let Ok(events) = builder.build() else {
-        return agent::serve(&profile, &AtomicBool::new(false));
+        return agent::serve(&profile, &AtomicBool::new(false), gpu_allowed);
     };
     let exit = Arc::new(AtomicBool::new(false));
     let flag = exit.clone();
     let p = profile.clone();
     let agent = thread::Builder::new()
         .name("lan-agent".into())
-        .spawn(move || agent::serve(&p, &flag))
+        .spawn(move || agent::serve(&p, &flag, gpu_allowed))
         .map_err(io)?;
     let mut menu = AgentMenu {
         profile,

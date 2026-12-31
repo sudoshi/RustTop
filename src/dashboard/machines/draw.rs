@@ -126,7 +126,11 @@ impl Network {
             f,
             x,
             612.,
-            if self.running {
+            if self.name != self.state.name {
+                "Save your new name before sharing, or use Esc while editing to undo."
+            } else if !self.profile.as_ref().is_some_and(Profile::default_location) {
+                "Sign-in startup uses the default profile only."
+            } else if self.running {
                 "Stop sharing to change the background or tray options."
             } else {
                 "Start sharing to enable automatic launch at sign-in."
@@ -425,7 +429,15 @@ impl Network {
                     (&v.name, format!("Viewer   ·   {}", &v.grant.id[..8]))
                 } else {
                     let m = &self.state.machines[i];
-                    (&m.host.name, format!("{}   ·   {}", m.host.os, m.addr))
+                    (
+                        &m.host.name,
+                        format!(
+                            "{}  ·  {}  ·  Viewer {}",
+                            m.host.os,
+                            m.addr,
+                            &m.grant.id[..8]
+                        ),
+                    )
                 };
                 rule(f, start, start + wide, top);
                 label(f, start, top + 20., short(name, 28), 15., WH);
@@ -601,7 +613,7 @@ impl Network {
                 }
                 _ => return,
             };
-            if item.active || selected && self.working {
+            if item.active || selected && (self.working || self.confirm.is_some()) {
                 button(f, b, name, selected)
             } else {
                 center(f, b.center_x(), y, name, 13., MUT)

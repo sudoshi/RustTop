@@ -248,3 +248,54 @@ fn pagination_and_pairing_controls_have_matching_hit_areas() {
     assert!(a.lan.code.is_empty());
     assert!(!a.lan.open);
 }
+
+#[test]
+fn shifted_characters_reach_the_address_and_alias_fields() {
+    use keyboard::{
+        key::{Code, Physical},
+        Location, Modifiers,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(&dir);
+    a.lan.open = true;
+    a.lan.page = Page::Add;
+    a.lan.field = Some(Field::Address);
+    let shifted = |key: &str, modified: &str, physical| {
+        keypress(
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: K::Character(key.into()),
+                modified_key: K::Character(modified.into()),
+                physical_key: Physical::Code(physical),
+                location: Location::Standard,
+                modifiers: Modifiers::SHIFT,
+                text: Some(modified.into()),
+            }),
+            iced::event::Status::Ignored,
+            window::Id::unique(),
+        )
+        .unwrap()
+    };
+    key(&mut a, K::Character("10.0.0.1".into()));
+    let _ = a.update(shifted(";", ":", Code::Semicolon));
+    key(&mut a, K::Character("9978".into()));
+    assert_eq!(a.lan.address, "10.0.0.1:9978");
+    a.lan.field = Some(Field::Name);
+    let _ = a.update(shifted("a", "A", Code::KeyA));
+    assert_eq!(a.lan.name, "A");
+}
+
+#[test]
+fn unverified_connections_are_distinct_and_never_display_old_data() {
+    let machine = lan::test_machine(1);
+    let mut r = Row::new(machine.host.clone(), false);
+    r.record(Instant::now(), 1, percent(80.));
+    for issue in [lan::ReadError::CheckPairing, lan::ReadError::Incompatible] {
+        r.update(Err(issue), machine.addr);
+        assert_eq!(r.status(Instant::now()), Status::Offline);
+        assert!(r.latest(Instant::now()).is_none());
+        assert_eq!(r.issue, Some(issue));
+    }
+    r.update(Ok(None), machine.addr);
+    assert_eq!(r.issue, None);
+    assert_eq!(r.status(Instant::now()), Status::Waiting);
+}

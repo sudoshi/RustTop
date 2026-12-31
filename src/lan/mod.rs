@@ -14,7 +14,7 @@ pub use agent::{start, stop};
 pub use cli::{execute, Command};
 pub use discovery::{local_addresses, Browser, Offer};
 pub use measure::{accelerator, Pressure, Reading, Storage};
-pub use protocol::{fetch, pair, Snapshot};
+pub use protocol::{fetch, pair, Fetch, ReadError, Snapshot};
 pub use startup::login;
 pub use store::{Machine, Profile, State};
 
@@ -85,7 +85,6 @@ pub fn default_name() -> String {
     }
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct Host {
     pub id: String,
     pub name: String,

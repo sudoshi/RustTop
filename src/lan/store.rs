@@ -271,6 +271,14 @@ impl Profile {
         if !self.check_dir(false)? {
             return Ok(State::default());
         }
+        // No file handles to the old settings may remain open when the
+        // writer replaces them, including across processes on Windows.
+        let guard = self.lock("update")?;
+        guard.lock_shared().map_err(io)?;
+        self.read_locked()
+    }
+
+    fn read_locked(&self) -> Result<State> {
         let path = self.file();
         match fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() && m.len() <= MAX_FILE => (),
@@ -314,12 +322,27 @@ impl Profile {
         }
     }
     pub fn running(&self) -> bool {
-        self.dir.join("running").exists() && matches!(self.lease("running"), Ok(None))
+        // Readers are compatible with other readers. Only an agent can
+        // hold the exclusive lock. A crashed process releases it via the OS.
+        self.dir.join("running").exists()
+            && self.lock("running").is_ok_and(|file| {
+                matches!(
+                    file.try_lock_shared(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                )
+            })
+    }
+    pub(super) fn ready(&self) -> Result<File> {
+        // The exclusive owner lock already prevents a duplicate listener.
+        // Wait for any in-flight status readers before announcing readiness.
+        let ready = self.lock("running")?;
+        ready.lock().map_err(io)?;
+        Ok(ready)
     }
     pub fn change<T>(&self, edit: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
         let file = self.lock("update")?;
         file.lock().map_err(io)?;
-        let mut state = self.read()?;
+        let mut state = self.read_locked()?;
         let result = edit(&mut state)?;
         state.check()?;
         let data =
@@ -362,6 +385,27 @@ impl Profile {
             if count == s.machines.len() {
                 return Err("Unknown machine".into());
             }
+            Ok(())
+        })
+    }
+    /// Keep a verified change of address or display name, but never bring
+    /// back a removed pairing or change one that has since been replaced.
+    pub fn update_machine(&self, previous: &Machine, addr: Address, host: &Host) -> Result<()> {
+        self.change(|s| {
+            let current = s
+                .machines
+                .iter_mut()
+                .find(|m| {
+                    m.host.id == previous.host.id
+                        && m.grant.id == previous.grant.id
+                        && m.addr == previous.addr
+                })
+                .ok_or("This pairing changed")?;
+            if host.id != current.host.id || host.os != current.host.os {
+                return Err("Unexpected machine identity".into());
+            }
+            current.host.name = host.name.clone();
+            current.addr = addr;
             Ok(())
         })
     }

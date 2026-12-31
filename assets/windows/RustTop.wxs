@@ -7,6 +7,11 @@
     <Icon Id="RustTop.ico" SourceFile="$(IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="RustTop.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/sudoshi/RustTop" />
+    <!-- Preserve pairing state across major upgrades. On a real uninstall,
+         remove only the files owned by the machine-wide service. -->
+    <SetProperty Id="RustTopStateOnRemove" Value="[RustTopServiceFolder]"
+                 Before="RemoveFiles" Sequence="execute"
+                 Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="RustTop">
@@ -32,6 +37,11 @@
             <CreateFolder>
               <PermissionEx Id="RustTopAgentAcl" Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)" />
             </CreateFolder>
+            <RemoveFile Id="RemoveServiceSettings" Name="settings.bin" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceOwner" Name="owner" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceReady" Name="running" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceControl" Name="control" On="uninstall" Property="RustTopStateOnRemove" />
+            <RemoveFile Id="RemoveServiceUpdate" Name="update" On="uninstall" Property="RustTopStateOnRemove" />
           </Component>
         </Directory>
       </Directory>

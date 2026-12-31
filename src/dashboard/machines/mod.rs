@@ -12,6 +12,28 @@ mod draw;
 #[cfg(test)]
 mod tests;
 
+// The dashboard shortcut hook intentionally strips Shift. LAN addresses
+// and aliases need the actual typed characters (colon, uppercase, etc.).
+pub(super) fn keypress(event: iced::Event, _: iced::event::Status, _: window::Id) -> Option<Msg> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        modified_key,
+        modifiers,
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    if modifiers.command() || modifiers.alt() {
+        return None;
+    }
+    Some(Msg::Key(if matches!(modified_key, K::Character(_)) {
+        modified_key
+    } else {
+        key
+    }))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Board,
@@ -31,7 +53,7 @@ pub(super) struct Reply {
     id: String,
     grant: String,
     addr: lan::Address,
-    data: Result<Option<lan::Snapshot>, String>,
+    data: lan::Fetch,
 }
 #[derive(Clone, Debug)]
 pub(super) enum Event {
@@ -66,6 +88,7 @@ struct Row {
     poll: Option<Instant>,
     pending: bool,
     failed: u8,
+    issue: Option<lan::ReadError>,
     period: Duration,
     paused: bool,
     address: Option<lan::Address>,
@@ -80,6 +103,7 @@ impl Row {
             poll: None,
             pending: false,
             failed: 0,
+            issue: None,
             period: Duration::from_secs(2),
             paused: false,
             address: None,
@@ -104,6 +128,12 @@ impl Row {
         if self.paused {
             return Status::Paused;
         }
+        if matches!(
+            self.issue,
+            Some(lan::ReadError::CheckPairing | lan::ReadError::Incompatible)
+        ) {
+            return Status::Offline;
+        }
         let Some((at, _)) = self.samples.back() else {
             return if self.failed == 0 {
                 Status::Waiting
@@ -126,8 +156,9 @@ impl Row {
         }
         self.samples.back().map(|(_, r)| *r)
     }
-    fn update(&mut self, data: Result<Option<lan::Snapshot>, String>, addr: lan::Address) {
+    fn update(&mut self, data: lan::Fetch, addr: lan::Address) {
         self.pending = false;
+        self.issue = data.as_ref().err().copied();
         match data {
             Ok(Some(snapshot)) => {
                 self.failed = 0;
@@ -270,6 +301,29 @@ impl Network {
                                 *row = Row::new(machine.host.clone(), false);
                             }
                         }
+                        if let Some(id) = &self.reveal {
+                            if !state
+                                .invitation
+                                .as_ref()
+                                .is_some_and(|i| i.id == *id && i.open())
+                            {
+                                self.feedback = Some(Ok(
+                                    if let Some(viewer) = state.viewers.iter().find(|v| {
+                                        !self.state.viewers.iter().any(|p| p.grant.id == v.grant.id)
+                                    }) {
+                                        format!(
+                                            "Paired with {}   ·   Viewer {}",
+                                            viewer.name,
+                                            &viewer.grant.id[..8]
+                                        )
+                                    } else {
+                                        "Code no longer active. Choose Create code to try again."
+                                            .into()
+                                    },
+                                ));
+                                self.reveal = None;
+                            }
+                        }
                         self.state = state;
                     }
                     Err(e) => {
@@ -353,6 +407,9 @@ impl Network {
             };
             let id = m.host.id.clone();
             let grant = m.grant.id.clone();
+            let Some(profile) = self.profile.clone() else {
+                continue;
+            };
             // A changed address must authenticate with the saved credential
             // before it can replace an address that previously worked.
             let offered = self.offers.iter().find(|o| o.host.id == id).map(|o| o.addr);
@@ -365,9 +422,17 @@ impl Network {
             row.pending = true;
             tasks.push(Task::perform(
                 async move {
-                    let data = tokio::task::spawn_blocking(move || lan::fetch(&m, addr))
-                        .await
-                        .unwrap_or_else(|_| Err("Reader stopped".into()));
+                    let data = tokio::task::spawn_blocking(move || {
+                        let result = lan::fetch(&m, addr);
+                        if let Ok(Some(snapshot)) = &result {
+                            if m.addr != addr || m.host != snapshot.host {
+                                let _ = profile.update_machine(&m, addr, &snapshot.host);
+                            }
+                        }
+                        result
+                    })
+                    .await
+                    .unwrap_or(Err(lan::ReadError::Offline));
                     Event::Reading(Box::new(Reply {
                         generation,
                         id,

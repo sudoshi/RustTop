@@ -95,7 +95,10 @@ pub enum Agent {
     /// Run in the foreground, for a service manager or terminal.
     Run(Options),
     #[command(hide = true)]
-    Serve,
+    Serve {
+        #[arg(long)]
+        skip_gpu: bool,
+    },
     #[command(hide = true)]
     Login,
     #[cfg(windows)]
@@ -163,7 +166,9 @@ fn agent_command(cmd: &Agent, p: Profile) -> Result<()> {
                 return Err("The system service has no desktop tray".into());
             }
             if matches!(cmd, Agent::Start(_)) {
-                start(&p, |s| opts.apply(s))?;
+                start(&p, true, |s| opts.apply(s))?;
+                #[cfg(windows)]
+                firewall_hint(&p.read()?);
                 #[cfg(windows)]
                 if p.system {
                     println!("Service sharing is on. Use rust_top agent --system code to authorize a viewer.");
@@ -173,7 +178,7 @@ fn agent_command(cmd: &Agent, p: Profile) -> Result<()> {
             } else {
                 let control = agent::prepare(&p, |s| opts.apply(s))?;
                 drop(control);
-                let result = agent::serve(&p, &AtomicBool::new(false));
+                let result = agent::serve(&p, &AtomicBool::new(false), true);
                 if !p.running() {
                     p.change(|s| {
                         s.stop();
@@ -183,10 +188,18 @@ fn agent_command(cmd: &Agent, p: Profile) -> Result<()> {
                 result?;
             }
         }
-        Agent::Login | Agent::Serve => {
+        #[cfg(windows)]
+        Agent::Login => agent::resume(&p)?,
+        #[cfg(not(windows))]
+        Agent::Login => {
             let s = p.read()?;
-            if s.enabled && (!matches!(cmd, Agent::Login) || (s.login && s.background)) {
-                startup::serve(p)?;
+            if s.enabled && s.login && s.background && !p.running() {
+                startup::serve(p, true)?;
+            }
+        }
+        Agent::Serve { skip_gpu } => {
+            if p.read()?.enabled {
+                startup::serve(p, !skip_gpu)?;
             }
         }
         #[cfg(windows)]
@@ -227,6 +240,8 @@ fn agent_command(cmd: &Agent, p: Profile) -> Result<()> {
                 state.viewers.len()
             );
             if running && !state.loopback {
+                #[cfg(windows)]
+                firewall_hint(&state);
                 for ip in discovery::local_addresses() {
                     println!("{ip}:{}", state.port)
                 }
@@ -239,6 +254,16 @@ fn agent_command(cmd: &Agent, p: Profile) -> Result<()> {
         Agent::Autostart { setting } => login(&p, setting == "on")?,
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn firewall_hint(state: &State) {
+    if !state.loopback {
+        eprintln!("RustTop does not change Windows Firewall. Allow rust_top.exe inbound TCP {} only from trusted viewers on the Private profile.",state.port);
+        if state.discoverable {
+            eprintln!("Discovery also uses UDP 5353 on the local subnet. Use a manual address if discovery is blocked.");
+        }
+    }
 }
 
 fn machines(cmd: &Machines, p: &Profile) -> Result<()> {
@@ -269,7 +294,14 @@ fn machines(cmd: &Machines, p: &Profile) -> Result<()> {
         }
         Machines::List => {
             for m in state.machines {
-                println!("{}  {}  {}  {}", m.host.id, m.addr, m.host.os, m.host.name)
+                println!(
+                    "{}  {}  {}  {}   viewer {}",
+                    m.host.id,
+                    m.addr,
+                    m.host.os,
+                    m.host.name,
+                    &m.grant.id[..8]
+                )
             }
         }
         Machines::Read { id } => {

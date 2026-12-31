@@ -139,7 +139,11 @@ impl Network {
                 Status::Online => ("", GN),
                 Status::Stale => ("Stale", OR),
                 Status::Waiting => ("Waiting", PU),
-                Status::Offline => ("Offline", MUT),
+                Status::Offline => match row.issue {
+                    Some(lan::ReadError::CheckPairing) => ("Check pairing", OR),
+                    Some(lan::ReadError::Incompatible) => ("Check version", OR),
+                    _ => ("Offline", MUT),
+                },
                 Status::Paused => ("Paused", OR),
             };
             f.fill(
@@ -168,7 +172,14 @@ impl Network {
                 15.,
                 if status == Status::Offline { MUT } else { WH },
             );
-            label(f, 50., top + 47., sub, 12., MUT);
+            label(
+                f,
+                50.,
+                top + 47.,
+                sub,
+                12.,
+                if col == OR { OR } else { MUT },
+            );
             let current = row.latest(now);
             let vals = current.unwrap_or_default().values();
             for (k, value) in vals.into_iter().enumerate() {
