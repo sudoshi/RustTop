@@ -60,13 +60,17 @@ impl Ending {
 impl App {
     pub(super) fn select(&mut self, key: Option<Key>) {
         self.selected = key;
+        self.keyboard_row = false;
         self.ending.stage = Stage::Idle;
         self.ending.force = FORCE_ONLY;
     }
     /// The bar must be on screen before a key press or click can act on it.
     pub(super) fn end_target(&self) -> Option<Key> {
-        self.selected.filter(|_| {
-            self.replay.is_none()
+        self.selected.filter(|&(pid, started)| {
+            pid > 1
+                && started != 0
+                && self.filter.is_none()
+                && self.replay.is_none()
                 && self.resume_after.is_none()
                 && self.tool.is_none()
                 && !self.mini
@@ -77,6 +81,25 @@ impl App {
                 && !self.paused
                 && !self.stale()
         })
+    }
+    // An old confirmation must not come back after a mode change.
+    pub(super) fn cancel_hidden_confirmation(&mut self, msg: &Msg) {
+        use keyboard::{key::Named, Key as K};
+        if self.ending.stage != Stage::Confirm {
+            return;
+        }
+        let moved = match msg {
+            Msg::Key(k) => !matches!(
+                k.as_ref(),
+                K::Named(Named::Enter | Named::Escape | Named::Delete) | K::Character("k")
+            ),
+            Msg::Down(q) => !self.end_bar().contains(*q),
+            Msg::Toggle | Msg::Arrange | Msg::Recorder | Msg::Pause | Msg::Wheel(..) => true,
+            _ => false,
+        };
+        if moved || self.end_target().is_none() {
+            self.ending.stage = Stage::Idle;
+        }
     }
     fn running(&self, key: Key) -> bool {
         self.ending.stage != Stage::Gone

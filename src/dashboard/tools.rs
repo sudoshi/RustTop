@@ -23,6 +23,10 @@ fn preferences_button(b: Rect) -> Rect {
     r(b.x + b.width - 258., b.y + 14., 148., 30.)
 }
 
+fn next_help(b: Rect) -> Rect {
+    r(b.x + b.width - 204., b.y + b.height - 41., 186., 30.)
+}
+
 fn names_button(b: Rect) -> Rect {
     r(b.x + 18., b.y + b.height - 43., 168., 30.)
 }
@@ -90,8 +94,15 @@ impl App {
                 self.dismiss_tool();
             } else {
                 let previous = self.tool.take().map(Box::new);
+                self.help_more = false;
                 self.show_tool(Tool::Help(previous));
             }
+            return Some(Task::none());
+        }
+        if matches!(self.tool, Some(Tool::Help(_)))
+            && (key == Some(K::Named(Named::Tab)) || click(next_help(b)))
+        {
+            self.help_more = !self.help_more;
             return Some(Task::none());
         }
         let preferences = (key == Some(K::Character(",")) && self.filter.is_none())
@@ -185,7 +196,9 @@ impl App {
                     }
             }
             Some(Tool::Preferences(pane)) => self.preferences_pointer(q, pane),
-            Some(Tool::Help(None)) => preferences_button(b).contains(q),
+            Some(Tool::Help(previous)) => {
+                next_help(b).contains(q) || previous.is_none() && preferences_button(b).contains(q)
+            }
             Some(Tool::Library) => self.library_pointer(q),
             Some(Tool::Processes(pane)) => self.process_pointer(pane, q),
             Some(Tool::Compare(_)) => self.pair_metric(q).is_some(),
@@ -255,54 +268,93 @@ impl App {
         if matches!(self.tool, Some(Tool::Help(None))) {
             button(f, preferences_button(b), ",   Preferences", false);
         }
-        let groups: [(&str, &[(&str, &str)]); 2] = [
-            (
-                "DASHBOARD",
-                &[
-                    ("M", "Mini or full window"),
-                    ("P", "Pin Mini"),
-                    ("F", "Float window"),
-                    ("E", "Arrange panels"),
-                    ("T", "Transparency"),
-                    ("A", "Gauge motion"),
-                    (
-                        "1 – 4",
-                        if self
-                            .log
-                            .data
-                            .back()
-                            .is_some_and(|s| !s.other_gpus.is_empty())
-                        {
-                            "Details   ·   U next GPU"
-                        } else {
-                            "Metric details"
-                        },
-                    ),
-                    ("/", "Find name or PID"),
-                    ("I / G", "Inspect / app groups"),
-                    ("J / W", "Ranked / watchlist"),
-                    ("K / Del", "Request end"),
-                    ("Enter", "Confirm end"),
-                ],
-            ),
-            (
-                "FLIGHT RECORDER",
-                &[
-                    ("R", "Toggle recorder"),
-                    ("O / S", "Files / save in Files"),
-                    ("B / D", "Mark A / compare"),
-                    ("Space", "Pause or resume"),
-                    ("←  →", "Step one sample"),
-                    ("[   ]", "Previous / next event"),
-                    ("↑  ↓", "Select a change"),
-                    ("X", "Preview report"),
-                    ("N", "Toggle report names"),
-                    ("Enter", "Save in preview"),
-                    ("C", "Copy saved path"),
-                    ("L", "Latest or exit replay"),
-                ],
-            ),
-        ];
+        let groups: [(&str, &[(&str, &str)]); 2] = if self.help_more {
+            [
+                (
+                    "PROCESS TABLE",
+                    &[
+                        ("↑  ↓", "Choose a process"),
+                        ("PgUp", "Previous page"),
+                        ("PgDn", "Next page"),
+                        ("Home", "First process"),
+                        ("End", "Last process"),
+                        ("S", "Next sort column"),
+                        ("V", "Reverse order"),
+                        ("/", "Filter rows"),
+                        ("Enter", "Accept filter result"),
+                        ("Esc", "Clear filter or selection"),
+                        ("I", "Inspect selection"),
+                        ("G · H", "Groups · containers¹"),
+                    ],
+                ),
+                (
+                    "LAYOUT AND READINGS",
+                    &[
+                        ("E", "Arrange or finish"),
+                        ("Tab", "Next layout item"),
+                        ("←  →", "Move item or divider"),
+                        ("Back", "Reset in Arrange"),
+                        (",", "Preferences"),
+                        ("C", "Palette in Preferences"),
+                        ("S", "Save layout there"),
+                        ("1 – 3", "Choose a layout slot"),
+                        ("Y", "Recorder duration"),
+                        ("U", "Next GPU"),
+                        ("F2", "Copy reading as text"),
+                        ("L", "Live or last sample"),
+                    ],
+                ),
+            ]
+        } else {
+            [
+                (
+                    "DASHBOARD",
+                    &[
+                        ("M", "Mini or full window"),
+                        ("P", "Pin Mini"),
+                        ("F", "Float window"),
+                        ("E", "Arrange panels"),
+                        ("T", "Transparency"),
+                        ("A", "Gauge motion"),
+                        (
+                            "1 – 4",
+                            if self
+                                .log
+                                .data
+                                .back()
+                                .is_some_and(|s| !s.other_gpus.is_empty())
+                            {
+                                "Details   ·   U next GPU"
+                            } else {
+                                "Metric details"
+                            },
+                        ),
+                        ("/", "Find name or PID"),
+                        ("I / G", "Inspect / app groups"),
+                        ("J / W", "Ranked / watchlist"),
+                        ("K / Del", "Request end"),
+                        ("Enter", "Confirm end"),
+                    ],
+                ),
+                (
+                    "FLIGHT RECORDER",
+                    &[
+                        ("R", "Toggle recorder"),
+                        ("O / S", "Files / save in Files"),
+                        ("B / D", "Mark A / compare"),
+                        ("Space", "Pause or resume"),
+                        ("←  →", "Step one sample"),
+                        ("[   ]", "Previous / next event"),
+                        ("↑  ↓", "Select a change"),
+                        ("X", "Preview report"),
+                        ("N", "Toggle report names"),
+                        ("Enter", "Save in preview"),
+                        ("C", "Copy saved path"),
+                        ("L", "Latest or exit replay"),
+                    ],
+                ),
+            ]
+        };
         for (i, (heading, items)) in groups.into_iter().enumerate() {
             let x = b.x + 18. + (b.width - 16.) / 2. * i as f32;
             label(f, x, b.y + 72., heading, 12., if i == 0 { CY } else { PU });
@@ -325,17 +377,23 @@ impl App {
             f,
             b.x + 18.,
             b.y + b.height - 26.,
-            "Esc   Dismiss current view",
+            if self.help_more {
+                "¹ When container data is available"
+            } else {
+                "Esc   Dismiss current view"
+            },
             13.,
             MUT,
         );
-        end(
+        button(
             f,
-            b.x + b.width - 18.,
-            b.y + b.height - 26.,
-            "?   /   F1   Help",
-            13.,
-            MUT,
+            next_help(b),
+            if self.help_more {
+                "Tab   Main shortcuts"
+            } else {
+                "Tab   More shortcuts"
+            },
+            false,
         );
     }
 }

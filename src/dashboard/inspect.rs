@@ -224,6 +224,11 @@ impl App {
         } else if let Some(j) =
             (0..3).find(|&j| self.replay.is_none() && range_button(j).contains(btn))
         {
+            self.recorder_range(j);
+        }
+    }
+    pub(super) fn recorder_range(&mut self, j: usize) {
+        if self.replay.is_none() && j < WINDOWS.len() {
             self.log.span = WINDOWS[j];
             self.log.trim();
             self.anchor = self.anchor.filter(|at| *at >= self.log.first());

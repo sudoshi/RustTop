@@ -23,6 +23,10 @@ pub struct Cli {
     #[arg(long, value_name="FILE", conflicts_with_all=["api", "export_json", "export_csv", "record_history", "incident_bundle"])]
     pub replay: Option<PathBuf>,
 
+    /// Print a plain-text sample, or the last sample of --replay, and exit.
+    #[arg(long, conflicts_with_all=["api", "export_json", "export_csv", "record_history", "incident_bundle", "measure_build", "compare_builds"])]
+    pub summary: bool,
+
     /// Measure the command after -- and save a new aggregate JSON report.
     #[arg(long, value_name="REPORT", requires="command", conflicts_with_all=["api", "replay", "export_json", "export_csv", "record_history", "incident_bundle", "compare_builds"])]
     pub measure_build: Option<PathBuf>,
@@ -54,6 +58,7 @@ pub struct Cli {
     /// Group processes by recognized Linux container cgroups in the live inspector.
     #[cfg(target_os = "linux")]
     #[arg(long, conflicts_with_all=["api", "replay", "export_json", "export_csv", "record_history", "incident_bundle", "measure_build", "compare_builds"])]
+    #[arg(conflicts_with = "summary")]
     pub containers: bool,
 
     /// Disable GPU collection.

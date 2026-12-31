@@ -203,9 +203,13 @@ mod ending {
         press(&mut a, k());
         a.detail = Some(0);
         press(&mut a, K::Named(Named::Enter));
-        assert_eq!(a.ending.stage, Stage::Confirm);
+        assert_eq!(a.ending.stage, Stage::Idle);
         assert!(target.try_wait().unwrap().is_none());
         a.detail = None;
+        press(&mut a, K::Named(Named::Enter));
+        assert_eq!(a.ending.stage, Stage::Idle);
+        assert!(target.try_wait().unwrap().is_none());
+        press(&mut a, k());
         press(&mut a, K::Named(Named::Enter));
         assert_eq!(a.ending.stage, Stage::Sent);
         assert!(exited(&mut target));
@@ -243,9 +247,9 @@ mod ending {
         for (key, expected) in [
             ((target.id(), started(target.id()) - 60), Stage::Gone),
             ((target.id(), started(target.id()) - 1), Stage::Gone),
-            ((target.id(), 0), Stage::Failed),
-            ((0, 0), Stage::Failed),
-            ((1, 0), Stage::Failed),
+            ((target.id(), 0), Stage::Idle),
+            ((0, 0), Stage::Idle),
+            ((1, 0), Stage::Idle),
         ] {
             let mut a = selecting(key);
             press(&mut a, K::Named(Named::Delete));
@@ -1297,5 +1301,177 @@ mod devices {
         assert!(archive::Recording::capture(&h)
             .save(tempfile::tempdir().unwrap().path())
             .is_err());
+    }
+}
+
+mod accessibility {
+    use super::*;
+    use iced::keyboard::{key::Named, Key as K};
+
+    fn filled() -> App {
+        let mut a = app();
+        let mut s = sample(500, 20.);
+        s.tasks = (10..=60)
+            .map(|pid| live::Process {
+                key: (pid, 3),
+                parent: None,
+                container: None,
+                name: format!("Private{pid}").into(),
+                memory: u64::from(pid) * 100,
+                cpu: pid as f32,
+                io: None,
+                net: None,
+                status: sysinfo::ProcessStatus::Run,
+            })
+            .collect();
+        s.time = "09:18:26".into();
+        s.total = 10 << 30;
+        s.used = 2 << 30;
+        let _ = a.update(Msg::Reading(Arc::new(s)));
+        a.sort_column(1);
+        a.desc = true;
+        a
+    }
+    fn press(a: &mut App, key: Named) {
+        let _ = a.update(Msg::Key(K::Named(key)));
+    }
+    fn letter(a: &mut App, text: &'static str) {
+        let _ = a.update(Msg::Key(K::Character(text.into())));
+    }
+
+    #[test]
+    fn keyboard_focus_stays_visible_without_retargeting_a_reused_pid() {
+        let mut a = filled();
+        press(&mut a, Named::ArrowDown);
+        assert_eq!(a.selected, Some((60, 3)));
+        press(&mut a, Named::End);
+        assert_eq!(a.selected, Some((10, 3)));
+        assert_eq!(a.display_rows(a.held()).last(), Some(&0));
+        press(&mut a, Named::PageUp);
+        assert_eq!(a.selected, Some((10 + a.page() as u32, 3)));
+        press(&mut a, Named::PageDown);
+        assert_eq!(a.selected, Some((10, 3)));
+        let mut changed = a.log.get(a.held()).clone();
+        changed.ms += 500;
+        changed.tasks[0].cpu = 100.;
+        let _ = a.update(Msg::Reading(Arc::new(changed.clone())));
+        assert_eq!(a.display_rows(a.held()).first(), Some(&0));
+        letter(&mut a, "s");
+        assert_eq!(a.sort, 2);
+        let desc = a.desc;
+        letter(&mut a, "v");
+        assert_ne!(a.desc, desc);
+        assert_eq!(a.display_rows(a.held()).first(), Some(&0));
+        letter(&mut a, "k");
+        press(&mut a, Named::ArrowDown);
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        assert_eq!(a.selected, Some((11, 3)));
+        changed.ms += 500;
+        changed.tasks[1].key.1 += 1;
+        let _ = a.update(Msg::Reading(Arc::new(changed)));
+        letter(&mut a, "k");
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        assert_eq!(a.selected, Some((11, 3)));
+        press(&mut a, Named::Home);
+        assert_eq!(a.selected, Some((10, 3)));
+    }
+
+    #[test]
+    fn editing_a_filter_never_requests_or_confirms_a_signal() {
+        let mut a = filled();
+        press(&mut a, Named::Home);
+        letter(&mut a, "k");
+        assert_eq!(a.ending.stage, end::Stage::Confirm);
+        letter(&mut a, "/");
+        assert!(a.end_target().is_none());
+        for ch in ["2", "9", "k"] {
+            letter(&mut a, ch);
+        }
+        press(&mut a, Named::Delete);
+        assert_eq!(a.filter.as_deref(), Some("29"));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        press(&mut a, Named::Enter);
+        assert!(a.filter.is_none());
+        assert_eq!(a.selected, Some((29, 3)));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        for ch in ["/", "z"] {
+            letter(&mut a, ch);
+        }
+        press(&mut a, Named::Enter);
+        assert!(a.filter.is_some());
+        press(&mut a, Named::Escape);
+        let _ = a.update(Msg::Down(a.search().center()));
+        letter(&mut a, "3");
+        let _ = a.update(Msg::Down(p(a.processes().x + 80., ROW_TOP + 4.)));
+        assert!(a.filter.is_none());
+        assert_eq!(a.selected, Some((53, 3)));
+        letter(&mut a, "k");
+        letter(&mut a, "3");
+        press(&mut a, Named::Escape);
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+    }
+
+    #[test]
+    fn keyboard_arrangement_and_help_share_the_existing_canvas() {
+        let mut a = filled();
+        letter(&mut a, "?");
+        press(&mut a, Named::Tab);
+        assert!(a.help_more);
+        let b = a.processes();
+        let q = p(b.x + b.width - 80., b.y + b.height - 26.);
+        assert!(a.tool_pointer(q));
+        let _ = a.update(Msg::Down(q));
+        assert!(!a.help_more);
+        press(&mut a, Named::Escape);
+        letter(&mut a, "r");
+        letter(&mut a, "y");
+        assert_eq!(a.log.span, 3_600_000);
+        letter(&mut a, "e");
+        press(&mut a, Named::Tab);
+        press(&mut a, Named::ArrowRight);
+        assert_eq!(a.tiles, [1, 0, 2, 3]);
+        for _ in 0..3 {
+            press(&mut a, Named::Tab);
+        }
+        press(&mut a, Named::ArrowDown);
+        assert_eq!(a.cards, [1, 0, 2]);
+        for _ in 0..2 {
+            press(&mut a, Named::Tab);
+        }
+        for _ in 0..20 {
+            press(&mut a, Named::ArrowLeft);
+        }
+        assert_eq!(a.split, MIN_SPLIT);
+        assert!(a.hold.is_none());
+        press(&mut a, Named::Backspace);
+        assert_eq!(
+            (a.tiles, a.cards, a.split),
+            ([0, 1, 2, 3], [0, 1, 2], SPLIT)
+        );
+        press(&mut a, Named::Escape);
+        assert!(!a.edit);
+    }
+
+    #[test]
+    fn summary_describes_the_held_sample_and_omits_identifiers() {
+        let mut a = filled();
+        let mut s = sample(1000, 90.);
+        s.gpu.busy = None;
+        s.gap_before = true;
+        s.archived = true;
+        let _ = a.update(Msg::Reading(Arc::new(s)));
+        let text = a.summary_text();
+        assert!(text.contains("load unavailable") && text.contains("partial list"));
+        assert!(text.contains("gap before"));
+        a.seek(500);
+        let held = a.summary_text();
+        assert!(held.contains("Held reading") && held.contains("09:18:26"));
+        assert!(held.contains("CPU: 20.0%") && held.contains("2.00 of 10.00 GiB"));
+        assert!(!held.contains("Private") && !held.contains("PID"));
+        press(&mut a, Named::F2);
+        assert!(a.copied.is_some());
+        assert!(a.end_target().is_none());
+        assert!(Cli::try_parse_from(["rust_top", "--api", "--summary"]).is_err());
+        assert!(Cli::try_parse_from(["rust_top", "--replay", "file", "--summary"]).is_ok());
     }
 }

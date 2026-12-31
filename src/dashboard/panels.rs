@@ -8,7 +8,12 @@ impl App {
         text(f, 62., 32., "RustTop", 22., WH, H::Left, true);
         line(f, p(168., 22.), p(168., 42.), 0x434649, 1., 1.);
         if self.edit {
-            label(f, 185., 32., "Drag to swap or resize panels.", 14., WH);
+            let hint = match self.layout_focus {
+                Some(7) => "Resize rail with ← →  ·  Tab",
+                Some(_) => "Move with ← →  ·  Tab to select",
+                None => "Drag panels or press Tab",
+            };
+            label(f, 185., 32., hint, 14., WH);
             button(
                 f,
                 r(420. + self.extra(), 15., 140., 34.),
@@ -18,6 +23,21 @@ impl App {
                     "Opaque"
                 },
                 self.translucent,
+            );
+        } else if self
+            .copied
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
+            label(
+                f,
+                185.,
+                32.,
+                format!(
+                    "Summary sent to clipboard  ·  {}",
+                    self.log.get(self.held()).time
+                ),
+                13.,
+                WH,
             );
         } else if let Some(id) = v.focus {
             if let Some(task) = s.find(id) {
@@ -325,7 +345,7 @@ impl App {
 
         let page = self.page();
         let max = rows.len().saturating_sub(page);
-        let skip = self.offset.min(max);
+        let skip = self.row_start(&rows, v.at);
         if max > 0 {
             let height = self.rows_height() - 2.;
             let len = (height * page as f32 / rows.len() as f32).max(20.);
@@ -344,7 +364,10 @@ impl App {
                 f.fill(
                     &shape(r(x + 7., y - ROW_H / 2., w - 14., ROW_H), 7.),
                     c(CY, 0.19),
-                )
+                );
+                if self.keyboard_row || settings::annotate() {
+                    f.fill(&shape(r(x + 9., y - 8., 3., 16.), 1.5), c(CY, 1.));
+                }
             } else if j % 4 == 0 && j > 0 {
                 line(f, p(x + 18., y - 12.), p(right, y - 12.), 0x2b2d30, 1., 1.);
             }

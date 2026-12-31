@@ -18,6 +18,15 @@ use metrics::SystemMetrics;
 
 fn main() -> iced::Result {
     let cli = Cli::parse();
+    if cli.summary {
+        if let Err(error) = dashboard::summary::run(&cli) {
+            if error.kind() != std::io::ErrorKind::BrokenPipe {
+                eprintln!("Could not read summary: {error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     if cli.measure_build.is_some() || !cli.compare_builds.is_empty() {
         match builds::run(&cli) {
             Ok(0) => return Ok(()),

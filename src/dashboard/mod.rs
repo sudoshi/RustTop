@@ -34,9 +34,11 @@ mod inspect;
 mod inspector;
 mod library;
 mod live;
+mod navigation;
 mod overview;
 mod report;
 mod settings;
+pub(crate) mod summary;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -341,6 +343,10 @@ struct App {
     options: settings::Options,
     companion: companion::Companion,
     save_failed: bool,
+    copied: Option<Instant>,
+    keyboard_row: bool,
+    layout_focus: Option<usize>,
+    help_more: bool,
 }
 impl App {
     fn new(runtime: &RuntimeOptions, cli: &Cli) -> Self {
@@ -402,6 +408,10 @@ impl App {
             options: prefs.options,
             companion: companion::Companion::new(),
             save_failed: false,
+            copied: None,
+            keyboard_row: false,
+            layout_focus: None,
+            help_more: false,
             // Prefilter the large artwork for a crisp two-scale toolbar icon.
             icon: {
                 let image =
@@ -514,7 +524,7 @@ impl App {
     }
     fn display_rows(&self, at: u64) -> Vec<usize> {
         let mut rows = self.rows_at(at);
-        let begin = self.offset.min(rows.len().saturating_sub(self.page()));
+        let begin = self.row_start(&rows, at);
         rows.drain(..begin);
         rows.truncate(self.page());
         rows
@@ -764,6 +774,9 @@ impl App {
         ) {
             self.dirty = Some(Instant::now());
         }
+        if matches!(msg, Msg::Key(_) | Msg::Down(_)) {
+            self.copied = None;
+        }
         if self.log.data.is_empty()
             && !matches!(
                 msg,
@@ -772,6 +785,7 @@ impl App {
         {
             return Task::none();
         }
+        self.cancel_hidden_confirmation(&msg);
         if let Some(task) = self.tool_input(&msg) {
             return task;
         }
@@ -841,8 +855,13 @@ impl App {
                         && self.detail.is_none()
                         && self.drawer().is_none()
                     {
-                        let max = self.rows_at(self.held()).len().saturating_sub(self.page());
-                        self.offset = self.offset.saturating_add_signed(n as isize).min(max);
+                        let rows = self.rows_at(self.held());
+                        let max = rows.len().saturating_sub(self.page());
+                        self.offset = self
+                            .row_start(&rows, self.held())
+                            .saturating_add_signed(n as isize)
+                            .min(max);
+                        self.keyboard_row = false;
                     } else if let Some(Drag::Tile(slot)) = self.hit(q) {
                         match self.tiles[slot] {
                             0 => {
@@ -963,6 +982,7 @@ impl App {
                 self.ending.stage = end::Stage::Idle;
             }
             Msg::Arrange => {
+                self.layout_focus = None;
                 self.tool = None;
                 self.detail = None;
                 self.edit = !self.edit;
@@ -971,11 +991,13 @@ impl App {
                 self.filter = None
             }
             Msg::Reset => {
+                self.layout_focus = None;
                 self.split = SPLIT;
                 self.tiles = [0, 1, 2, 3];
                 self.cards = [0, 1, 2]
             }
             Msg::Down(q) => {
+                self.layout_focus = None;
                 self.suppress_hover = false;
                 self.preview_history = false;
                 if self.mini {
@@ -1075,15 +1097,17 @@ impl App {
                         } else {
                             3
                         };
-                        self.desc = if j == self.sort { !self.desc } else { j != 0 };
-                        self.sort = j;
-                        self.offset = 0;
+                        self.sort_column(j);
                     } else if q.y >= ROW_TOP {
                         let pid = self
                             .display_rows(self.held())
                             .get(((q.y - ROW_TOP) / ROW_H) as usize)
                             .map(|i| self.log.get(self.held()).tasks[*i].key);
-                        self.select(if self.selected == pid { None } else { pid });
+                        if let Some(key) = pid.filter(|_| self.filter.is_some()) {
+                            self.accept_filter(key);
+                        } else {
+                            self.select(if self.selected == pid { None } else { pid });
+                        }
                     }
                 }
             }
@@ -1112,6 +1136,14 @@ impl App {
                 (Some(Drag::Tile(a)), Some(Drag::Tile(b))) => self.tiles.swap(a, b),
                 _ => {}
             },
+            Msg::Key(k) if self.navigate(k.as_ref()) => {}
+            Msg::Key(keyboard::Key::Named(keyboard::key::Named::F2))
+                if !self.mini && !self.edit && self.filter.is_none() =>
+            {
+                self.copied = Some(Instant::now());
+                self.ending.stage = end::Stage::Idle;
+                return iced::clipboard::write(self.summary_text());
+            }
             Msg::Key(k) => match k.as_ref() {
                 keyboard::Key::Named(keyboard::key::Named::Space) if self.filter.is_some() => {
                     if let Some(q) = self.filter.as_mut().filter(|q| q.len() < 18) {
@@ -1154,9 +1186,13 @@ impl App {
                         self.seek(self.log.step(self.held(), true))
                     }
                 }
-                keyboard::Key::Named(keyboard::key::Named::Delete) => self.request_end(),
+                keyboard::Key::Named(keyboard::key::Named::Delete) if self.filter.is_none() => {
+                    self.request_end()
+                }
                 keyboard::Key::Named(keyboard::key::Named::Enter) => self.confirm_end(),
-                keyboard::Key::Named(keyboard::key::Named::Backspace) => {
+                keyboard::Key::Named(
+                    keyboard::key::Named::Backspace | keyboard::key::Named::Delete,
+                ) => {
                     if let Some(s) = &mut self.filter {
                         self.offset = 0;
                         s.pop();
@@ -1447,6 +1483,7 @@ impl canvas::Program<Msg> for App {
             } else {
                 self.table(&mut f, v);
             }
+            self.draw_layout_focus(&mut f);
             if self.recorder {
                 self.recorder_panel(&mut f, v);
             }

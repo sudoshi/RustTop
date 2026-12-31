@@ -1,6 +1,6 @@
 [package]
 name = "rust_top"
-version = "0.9.0"
+version = "1.0.0"
 edition = "2021"
 description = "A beautiful, cross-platform system monitor built in Rust"
 license = "MIT"

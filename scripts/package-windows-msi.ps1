@@ -47,6 +47,36 @@ if ($TestInstall) {
         if ($link.TargetPath -ne $installed) { throw 'Start menu shortcut has the wrong target' }
         $reported = & $installed --version
         if ($LASTEXITCODE -or $reported -ne "rust_top $version") { throw "Unexpected version $reported" }
+        $folder = (New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut))
+        $item = $folder.ParseName((Split-Path -Leaf $shortcut))
+        if ($item.ExtendedProperty('System.AppUserModel.ID') -ne 'io.github.sudoshi.RustTop') {
+            throw 'Shortcut application identifier does not match the notification sender'
+        }
+        $summary = & $installed --no-gpu --summary
+        if ($LASTEXITCODE -or !($summary -match '^Memory:')) { throw 'Installed text summary failed' }
+        $cfg = Join-Path $work.FullName 'installer.toml'
+        $app = Start-Process -FilePath $installed -ArgumentList @('--config', ('"' + $cfg + '"'), '--no-gpu') -PassThru
+        try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 70; $attempt++) {
+                Start-Sleep -Milliseconds 500
+                $app.Refresh()
+                if ($app.HasExited) { throw 'Installed app exited before opening a window' }
+                if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq 'RustTop' -and $app.Responding) {
+                    $ready = $true
+                    break
+                }
+            }
+            if (!$ready) { throw 'Installed app did not open a responsive dashboard' }
+            Start-Sleep -Seconds 4
+            $app.Refresh()
+            if (!$app.Responding -or !$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
+                throw 'Installed window failed to close normally'
+            }
+            Write-Output 'MSI_WINDOW verified notification ID, text summary, responsive window and normal close'
+        } finally {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+        }
         Write-Output "Installed $reported and verified the shortcut and executable SHA-256 $expectedHash"
     } finally {
         Invoke-RustTopInstaller 'x'
