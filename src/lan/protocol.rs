@@ -43,47 +43,54 @@ impl Wire {
             .map(Self::new)
             .map_err(|_| "Machine unavailable".into())
     }
-    fn left(&self) -> Result<Duration> {
+    fn left(&self) -> WireResult<Duration> {
         self.end
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
-            .ok_or_else(|| "LAN request timed out".into())
+            .ok_or(ReadError::Offline)
     }
-    fn fill(&mut self, mut bytes: &mut [u8]) -> Result<()> {
+    fn fill(&mut self, mut bytes: &mut [u8]) -> WireResult<()> {
         while !bytes.is_empty() {
             self.stream
                 .set_read_timeout(Some(self.left()?))
-                .map_err(io)?;
-            let n = self.stream.read(bytes).map_err(io)?;
+                .map_err(|_| ReadError::Offline)?;
+            let n = match self.stream.read(bytes) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {
+                    return Err(ReadError::CheckPairing);
+                }
+                Err(_) => return Err(ReadError::Offline),
+                Ok(n) => n,
+            };
             if n == 0 {
-                return Err(AUTH.into());
+                return Err(ReadError::CheckPairing);
             }
             bytes = &mut bytes[n..];
         }
         Ok(())
     }
-    fn recv(&mut self) -> Result<Vec<u8>> {
+    fn recv(&mut self) -> WireResult<Vec<u8>> {
         let mut len = [0; 2];
         self.fill(&mut len)?;
         let count = u16::from_be_bytes(len) as usize;
         if !(1..=MAX).contains(&count) {
-            return Err(INVALID.into());
+            return Err(ReadError::Incompatible);
         }
         let mut msg = vec![0; count];
         self.fill(&mut msg)?;
         Ok(msg)
     }
-    fn send(&mut self, data: &[u8]) -> Result<()> {
+    fn send(&mut self, data: &[u8]) -> WireResult<()> {
         if data.is_empty() || data.len() > MAX {
-            return Err(INVALID.into());
+            return Err(ReadError::Incompatible);
         }
         self.stream
             .set_write_timeout(Some(self.left()?))
-            .map_err(io)?;
+            .map_err(|_| ReadError::Offline)?;
         self.stream
             .write_all(&(data.len() as u16).to_be_bytes())
-            .map_err(io)?;
-        self.stream.write_all(data).map_err(io)
+            .map_err(|_| ReadError::Offline)?;
+        self.stream.write_all(data).map_err(|_| ReadError::Offline)
     }
 
     fn exchange(&mut self, code: &str, client: bool) -> Result<Zeroizing<Vec<u8>>> {
@@ -103,34 +110,37 @@ impl Wire {
             .map_err(|_| PIN.into())
     }
 
-    fn authenticate(mut self, client: bool, context: &[u8], key: &[u8]) -> Result<Channel> {
-        let builder = Builder::new(PATTERN.parse().map_err(|_| AUTH)?)
+    fn authenticate(mut self, client: bool, context: &[u8], key: &[u8]) -> WireResult<Channel> {
+        use ReadError::CheckPairing;
+        let builder = Builder::new(PATTERN.parse().map_err(|_| CheckPairing)?)
             .prologue(context)
-            .map_err(|_| AUTH)?
-            .psk(0, key.try_into().map_err(|_| AUTH)?)
-            .map_err(|_| AUTH)?;
+            .map_err(|_| CheckPairing)?
+            .psk(0, key.try_into().map_err(|_| CheckPairing)?)
+            .map_err(|_| CheckPairing)?;
         let mut state = if client {
             builder.build_initiator()
         } else {
             builder.build_responder()
         }
-        .map_err(|_| AUTH)?;
+        .map_err(|_| CheckPairing)?;
         let mut buf = [0; MAX];
         for sending in [client, !client] {
             if sending {
-                let n = state.write_message(&[], &mut buf).map_err(|_| AUTH)?;
+                let n = state
+                    .write_message(&[], &mut buf)
+                    .map_err(|_| CheckPairing)?;
                 self.send(&buf[..n])?;
             } else if state
                 .read_message(&self.recv()?, &mut buf)
-                .map_err(|_| AUTH)?
+                .map_err(|_| CheckPairing)?
                 != 0
             {
-                return Err(INVALID.into());
+                return Err(ReadError::Incompatible);
             }
         }
         Ok(Channel {
             wire: self,
-            noise: state.into_transport_mode().map_err(|_| AUTH)?,
+            noise: state.into_transport_mode().map_err(|_| CheckPairing)?,
         })
     }
 }
@@ -146,7 +156,7 @@ impl Channel {
             .noise
             .write_message(data, &mut buf)
             .map_err(|_| INVALID)?;
-        self.wire.send(&buf[..n])
+        self.wire.send(&buf[..n]).map_err(String::from)
     }
     fn recv(&mut self) -> Result<Zeroizing<Vec<u8>>> {
         let mut buf = Zeroizing::new(vec![0; MAX]);
@@ -255,16 +265,15 @@ impl From<ReadError> for String {
     }
 }
 
-pub type Fetch = std::result::Result<Option<Snapshot>, ReadError>;
+type WireResult<T> = std::result::Result<T, ReadError>;
+pub type Fetch = WireResult<Option<Snapshot>>;
 
 /// None is an authenticated agent still warming up its sensors.
 pub fn fetch(machine: &Machine, addr: Address) -> Fetch {
     let mut wire = Wire::connect(addr).map_err(|_| ReadError::Offline)?;
     let header = [READ, machine.grant.id.as_bytes()].concat();
-    wire.send(&header).map_err(|_| ReadError::Offline)?;
-    let mut channel = wire
-        .authenticate(true, &header, &machine.grant.secret.0)
-        .map_err(|_| ReadError::CheckPairing)?;
+    wire.send(&header)?;
+    let mut channel = wire.authenticate(true, &header, &machine.grant.secret.0)?;
     channel.send(b"snapshot").map_err(|_| ReadError::Offline)?;
     let data = channel.recv().map_err(|_| ReadError::Offline)?;
     if data.as_slice() == b"waiting" {
@@ -359,6 +368,18 @@ pub(super) fn respond(stream: TcpStream, profile: &Profile, cache: &Cache) -> Re
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    #[test]
+    fn delayed_responses_are_network_failures() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut wire = Wire::new(TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+        let (_peer, _) = listener.accept().unwrap();
+        wire.end = Instant::now() + Duration::from_millis(40);
+        assert_eq!(wire.recv(), Err(ReadError::Offline));
+        // Also cover a request whose total deadline has already elapsed.
+        wire.end = Instant::now();
+        assert_eq!(wire.recv(), Err(ReadError::Offline));
+    }
+
     #[test]
     fn additive_readings_keep_identity_ranges_and_version_checks() {
         let machine = test_machine(1);

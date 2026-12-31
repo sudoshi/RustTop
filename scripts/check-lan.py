@@ -80,6 +80,9 @@ def run_checks(binary, root, service=False, tray=False):
         assert 0 <= r["cpu"] <= 100 and 0 <= r["ram"] <= 100
         assert r["gpu"] is None and r["gpu_temp"] is None
         assert r["storage"] is None or set(r["storage"]) == {"total", "free"}
+        if sys.platform == "darwin":
+            assert r["storage"] and 0 <= r["storage"]["free"] <= r["storage"]["total"] > 0
+            print("LAN_STORAGE macOS startup disk capacity available")
         assert r["network"] is None or len(r["network"]) == 2
         if sys.platform != "win32":
             for profile in root.glob("*.lan"):

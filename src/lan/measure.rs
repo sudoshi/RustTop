@@ -40,7 +40,15 @@ impl Storage {
     pub fn fullest(disks: &[DiskInfo]) -> Option<Self> {
         disks
             .iter()
-            .filter(|d| !d.read_only && d.total_space > 0 && d.available_space <= d.total_space)
+            // The sealed macOS system volume shares its APFS container with
+            // the writable Data volume. DiskMetrics already hides that twin.
+            .filter(|d| {
+                !d.read_only
+                    || (cfg!(target_os = "macos")
+                        && d.mount_point == "/"
+                        && d.fs_type.eq_ignore_ascii_case("apfs"))
+            })
+            .filter(|d| d.total_space > 0 && d.available_space <= d.total_space)
             .map(|d| Self {
                 free: d.available_space,
                 total: d.total_space,
@@ -181,6 +189,33 @@ impl Collector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_sealed_mac_boot_volume_represents_its_container_but_images_do_not() {
+        let root = DiskInfo {
+            read_only: true,
+            mount_point: "/".into(),
+            total_space: 300,
+            available_space: 120,
+            used_space: 180,
+            usage_percent: 60.,
+            fs_type: "APFS".into(),
+            read_rate: 0,
+            write_rate: 0,
+        };
+        let image = DiskInfo {
+            mount_point: "/Volumes/Installer".into(),
+            available_space: 0,
+            ..root.clone()
+        };
+        assert_eq!(
+            Storage::fullest(&[image, root]),
+            cfg!(target_os = "macos").then_some(Storage {
+                total: 300,
+                free: 120
+            })
+        );
+    }
+
     #[test]
     fn summary_is_aggregate_only_and_does_not_mix_adapters() {
         let gpus = [

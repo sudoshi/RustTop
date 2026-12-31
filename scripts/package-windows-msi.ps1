@@ -33,15 +33,16 @@ if ($TestInstall) {
         (Get-Service -Name RustTopLan -ErrorAction SilentlyContinue)) {
         throw 'Install testing requires a clean GitHub-hosted runner'
     }
-    function Invoke-RustTopInstaller([string]$Operation) {
+    function Invoke-RustTopInstaller([string]$Operation, [string]$Package) {
         $log = "$work/$Operation.log"
-        $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/$Operation `"$msi`" /qn /norestart /L*v `"$log`""
+        $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/$Operation `"$Package`" /qn /norestart /L*v `"$log`""
         if ($p.ExitCode -ne 0) {
             Get-Content $log -Tail 35
             throw "msiexec /$Operation returned $($p.ExitCode)"
         }
     }
-    Invoke-RustTopInstaller 'i'
+    $activePackage = $msi
+    Invoke-RustTopInstaller 'i' $msi
     try {
         if ((Get-FileHash $installed).Hash -ne $expectedHash) { throw 'MSI changed the application payload' }
         if (!(Test-Path $shortcut)) { throw 'Start menu shortcut is missing' }
@@ -92,8 +93,29 @@ if ($TestInstall) {
             if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
         }
         Write-Output "Installed $reported and verified the shortcut and executable SHA-256 $expectedHash"
+
+        # Exercise a major upgrade with the same payload and a newer MSI
+        # version. This synthetic package never goes into dist.
+        $prior = [version]$version
+        $next = "$($prior.Major).$($prior.Minor).$($prior.Build + 1)"
+        $upgrade = Join-Path $work.FullName 'upgrade-test.msi'
+        & $wix build -arch x64 -d "AppVersion=$next" -d "ExePath=$exe" `
+            -d "IconPath=$repo/assets/icons/rust_top.ico" -intermediateFolder "$work/upgrade" `
+            -pdbtype none -o $upgrade "$repo/assets/windows/RustTop.wxs"
+        if ($LASTEXITCODE) { throw 'Could not build upgrade test package' }
+        $beforeUpgrade = (Get-FileHash -LiteralPath "$state/settings.bin").Hash
+        Invoke-RustTopInstaller 'i' $upgrade
+        $activePackage = $upgrade
+        if ((Get-FileHash -LiteralPath "$state/settings.bin").Hash -ne $beforeUpgrade -or
+            !(Get-Acl $state).AreAccessRulesProtected) { throw 'MSI upgrade lost service state or its ACL' }
+        $after = & $installed agent --system status
+        if ($LASTEXITCODE -or !($after -match '1 viewer\(s\)') -or
+            (Get-Service RustTopLan).StartType -ne 'Manual' -or (Get-Service RustTopLan).Status -ne 'Stopped') {
+            throw 'MSI upgrade lost the viewer or enabled sharing'
+        }
+        Write-Output 'MSI_UPGRADE preserved the saved service viewer, permissions and opt-out'
     } finally {
-        Invoke-RustTopInstaller 'x'
+        Invoke-RustTopInstaller 'x' $activePackage
     }
     if ((Test-Path $installed) -or (Test-Path $shortcut) -or (Test-Path "$state/settings.bin") -or
         (Get-Service -Name RustTopLan -ErrorAction SilentlyContinue)) { throw 'Uninstall left files or service behind' }

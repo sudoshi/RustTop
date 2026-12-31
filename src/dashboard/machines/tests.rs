@@ -289,12 +289,18 @@ fn unverified_connections_are_distinct_and_never_display_old_data() {
     let machine = lan::test_machine(1);
     let mut r = Row::new(machine.host.clone(), false);
     r.record(Instant::now(), 1, percent(80.));
+    r.update(Err(lan::ReadError::CheckPairing), machine.addr);
+    assert_eq!(r.connection_hint(), None);
+    assert!(r.latest(Instant::now()).is_none());
     for issue in [lan::ReadError::CheckPairing, lan::ReadError::Incompatible] {
         r.update(Err(issue), machine.addr);
         assert_eq!(r.status(Instant::now()), Status::Offline);
         assert!(r.latest(Instant::now()).is_none());
         assert_eq!(r.issue, Some(issue));
+        assert!(r.connection_hint().is_some());
     }
+    r.update(Err(lan::ReadError::Offline), machine.addr);
+    assert_eq!(r.connection_hint(), None);
     r.update(Ok(None), machine.addr);
     assert_eq!(r.issue, None);
     assert_eq!(r.status(Instant::now()), Status::Waiting);

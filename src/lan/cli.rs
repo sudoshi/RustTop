@@ -171,7 +171,7 @@ fn agent_command(cmd: &Agent, p: Profile) -> Result<()> {
                 firewall_hint(&p.read()?);
                 #[cfg(windows)]
                 if p.system {
-                    println!("Service sharing is on. Use rust_top agent --system code to authorize a viewer.");
+                    println!("Sharing is on and will start at boot. Use rust_top agent --system code to authorize a viewer.");
                     return Ok(());
                 }
                 println!("Sharing is on. Use rust_top agent code to authorize a viewer.");
@@ -234,11 +234,14 @@ fn agent_command(cmd: &Agent, p: Profile) -> Result<()> {
                     "Manual pairing"
                 }
             );
-            println!(
-                "Start at sign-in {} · {} viewer(s)",
-                if state.login { "on" } else { "off" },
-                state.viewers.len()
-            );
+            let mode = if state.login {
+                "Start at sign-in on"
+            } else {
+                "Start at sign-in off"
+            };
+            #[cfg(windows)]
+            let mode = if p.system { "Windows service" } else { mode };
+            println!("{mode} · {} viewer(s)", state.viewers.len());
             if running && !state.loopback {
                 #[cfg(windows)]
                 firewall_hint(&state);

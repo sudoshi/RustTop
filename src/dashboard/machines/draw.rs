@@ -278,6 +278,24 @@ impl Network {
             13.,
             MUT,
         );
+        if cfg!(windows) && !self.state.loopback {
+            let discovery = if self.state.discoverable {
+                " · UDP 5353"
+            } else {
+                ""
+            };
+            end(
+                f,
+                y + wide,
+                662.,
+                format!(
+                    "Windows Firewall · Private · TCP {}{discovery}",
+                    self.state.port
+                ),
+                12.,
+                MUT,
+            );
+        }
     }
 
     fn draw_add(&self, f: &mut Frame, x: f32, y: f32, wide: f32) {

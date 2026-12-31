@@ -47,6 +47,8 @@ plist="$installed/Contents/Info.plist"
 plutil -lint "$plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" = io.github.sudoshi.RustTop
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$version"
+test -n "$(/usr/libexec/PlistBuddy -c 'Print NSLocalNetworkUsageDescription' "$plist")"
+test "$(/usr/libexec/PlistBuddy -c 'Print NSBonjourServices:0' "$plist")" = _rusttop._tcp
 executable="$installed/Contents/MacOS/rust_top"
 if [[ "$hosted" = 1 ]]; then lipo "$executable" -verify_arch arm64 x86_64; fi
 test "$("$executable" --version)" = "rust_top $version"

@@ -141,12 +141,14 @@ fn refresh_state(profile: &Profile) -> Result<State> {
         .as_ref()
         .is_some_and(|i| i.remaining() == 0)
     {
-        profile.change(|s| {
+        // Expiration is enforced again when pairing. A full disk must not
+        // interrupt existing viewers if removing the expired code fails.
+        let _ = profile.change(|s| {
             if s.invitation.as_ref().is_some_and(|i| i.remaining() == 0) {
                 s.invitation = None;
             }
             Ok(())
-        })?;
+        });
     }
     Ok(state)
 }
@@ -167,7 +169,7 @@ fn accept_pause(kind: std::io::ErrorKind) -> Option<Duration> {
         WouldBlock => Some(Duration::from_millis(80)),
         Interrupted | ConnectionAborted | ConnectionReset | TimedOut | ConnectionRefused
         | NetworkDown | NetworkUnreachable | HostUnreachable => Some(Duration::from_millis(40)),
-        InvalidInput | Unsupported | PermissionDenied => None,
+        InvalidInput | Unsupported => None,
         // Resource exhaustion and platform-specific transient errors.
         _ => Some(Duration::from_millis(400)),
     }
@@ -268,7 +270,7 @@ pub fn start(
     configure: impl FnOnce(&mut State) -> Result<()>,
 ) -> Result<()> {
     let _control = prepare(profile, configure)?;
-    let result = spawn(profile, gpu_allowed);
+    let result = spawn(profile, gpu_allowed, Duration::from_secs(6));
     if result.is_err() {
         profile.change(|s| {
             s.stop();
@@ -285,12 +287,13 @@ pub(super) fn resume(profile: &Profile) -> Result<()> {
     let _control = profile.lease("control")?.ok_or("Agent settings are busy")?;
     let s = profile.read()?;
     if s.login && s.enabled && s.background && !profile.running() {
-        spawn(profile, true)?;
+        // Competing startup programs can delay the child at sign-in.
+        spawn(profile, true, Duration::from_secs(30))?;
     }
     Ok(())
 }
 
-fn spawn(profile: &Profile, gpu_allowed: bool) -> Result<()> {
+fn spawn(profile: &Profile, gpu_allowed: bool, timeout: Duration) -> Result<()> {
     #[cfg(windows)]
     if profile.system {
         return super::windows_service::start(profile);
@@ -347,7 +350,7 @@ fn spawn(profile: &Profile, gpu_allowed: bool) -> Result<()> {
             });
             return Ok(());
         }
-        if started.elapsed() > Duration::from_secs(6) {
+        if started.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
             return Err("Agent startup timed out".into());
@@ -384,6 +387,7 @@ mod tests {
             ErrorKind::ConnectionAborted,
             ErrorKind::Interrupted,
             ErrorKind::WouldBlock,
+            ErrorKind::PermissionDenied,
         ] {
             assert!(accept_pause(kind).is_some());
         }

@@ -139,11 +139,9 @@ impl Network {
                 Status::Online => ("", GN),
                 Status::Stale => ("Stale", OR),
                 Status::Waiting => ("Waiting", PU),
-                Status::Offline => match row.issue {
-                    Some(lan::ReadError::CheckPairing) => ("Check pairing", OR),
-                    Some(lan::ReadError::Incompatible) => ("Check version", OR),
-                    _ => ("Offline", MUT),
-                },
+                Status::Offline => row
+                    .connection_hint()
+                    .map_or(("Offline", MUT), |hint| (hint, OR)),
                 Status::Paused => ("Paused", OR),
             };
             f.fill(

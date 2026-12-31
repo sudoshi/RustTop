@@ -156,6 +156,16 @@ impl Row {
         }
         self.samples.back().map(|(_, r)| *r)
     }
+    fn connection_hint(&self) -> Option<&'static str> {
+        match self.issue {
+            // A busy agent can close one connection before responding.
+            // Let the next poll try the discovered address before advising
+            // a user to check their saved pairing.
+            Some(lan::ReadError::CheckPairing) if self.failed >= 2 => Some("Check pairing"),
+            Some(lan::ReadError::Incompatible) => Some("Check version"),
+            _ => None,
+        }
+    }
     fn update(&mut self, data: lan::Fetch, addr: lan::Address) {
         self.pending = false;
         self.issue = data.as_ref().err().copied();

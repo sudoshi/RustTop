@@ -59,6 +59,9 @@ jobs:
       - name: Verify isolated Linux user service settings
         run: python3 scripts/check-lan-startup.py target/debug/rust_top
 
+      - name: Verify the LAN machine limit and reconnection
+        run: python3 scripts/check-lan-fleet.py target/debug/rust_top
+
       - name: Verify discovery and readings over an isolated virtual link
         env:
           RUSTTOP_TEST_RUNNER: ${{ runner.environment }}
