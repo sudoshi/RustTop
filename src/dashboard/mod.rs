@@ -20,6 +20,7 @@ use std::{path::PathBuf, sync::Arc};
 #[cfg(test)]
 mod benchmark;
 mod charts;
+mod companion;
 mod compare;
 mod drawer;
 mod end;
@@ -32,6 +33,7 @@ mod library;
 mod live;
 mod overview;
 mod report;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -50,6 +52,7 @@ const WH: u32 = 0xf3f3ef;
 const MUT: u32 = 0xadb1b4;
 const COLORS: [u32; 3] = [CY, PU, GN];
 fn c(rgb: u32, a: f32) -> Color {
+    let rgb = settings::ink(rgb);
     Color::from_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, a)
 }
 fn p(x: f32, y: f32) -> Point {
@@ -184,7 +187,16 @@ fn dial(f: &mut Frame, x: f32, y: f32, rad: f32, value: Option<Load>, name: &str
         rad * 0.535,
         WH,
     );
-    center(f, x, y + rad * 0.67, name, 13., col);
+    if settings::annotate() && value.is_some() {
+        let band = match val.round() as u32 {
+            0..=32 => "low",
+            33..=66 => "mid",
+            _ => "high",
+        };
+        center(f, x, y + rad * 0.84, format!("{name} · {band}"), 11., col);
+    } else {
+        center(f, x, y + rad * 0.67, name, 13., col);
+    }
 }
 const MINI: Size = Size::new(438., 412.);
 const FULL: Size = Size::new(W, HEIGHT);
@@ -213,6 +225,8 @@ enum Msg {
     Resize(Size),
     Wheel(Point, i32),
     Check,
+    Tray(crate::desktop::Action),
+    Delivered(Option<bool>),
     Animate,
     Recorder,
     Float,
@@ -237,6 +251,7 @@ struct Preferences {
     translucent: bool,
     motion: bool,
     span: u64,
+    options: settings::Options,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -249,6 +264,7 @@ impl Default for Preferences {
             translucent: true,
             motion: true,
             span: 900_000,
+            options: Default::default(),
         }
     }
 }
@@ -265,6 +281,7 @@ impl Preferences {
         if t != [0, 1, 2, 3] || g != [0, 1, 2] || !history::WINDOWS.contains(&prefs.span) {
             return Self::default();
         }
+        prefs.options.validate();
         prefs.split = prefs.split.clamp(MIN_SPLIT, MAX_SPLIT);
         prefs.size[0] = prefs.size[0].clamp(1024., 7680.);
         prefs.size[1] = prefs.size[1].clamp(630., 4320.);
@@ -316,6 +333,9 @@ struct App {
     mini_size: Size,
     path: Option<PathBuf>,
     dirty: Option<Instant>,
+    options: settings::Options,
+    companion: companion::Companion,
+    save_failed: bool,
 }
 impl App {
     fn new(runtime: &RuntimeOptions, cli: &Cli) -> Self {
@@ -372,6 +392,9 @@ impl App {
             mini_size: MINI,
             path,
             dirty: None,
+            options: prefs.options,
+            companion: Default::default(),
+            save_failed: false,
             // Prefilter the large artwork for a crisp two-scale toolbar icon.
             icon: {
                 let image =
@@ -405,15 +428,15 @@ impl App {
                 translucent: self.translucent,
                 motion: self.motion,
                 span: live.span,
+                options: self.options,
             };
-            let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-            if let Ok(data) = serde_json::to_vec_pretty(&prefs) {
-                if let Err(e) =
-                    std::fs::write(&temp, data).and_then(|_| std::fs::rename(temp, path))
-                {
+            self.save_failed = match prefs.write(path) {
+                Ok(()) => false,
+                Err(e) => {
                     eprintln!("Could not save dashboard settings: {e}");
+                    true
                 }
-            }
+            };
         }
     }
     fn base(&self) -> Size {
@@ -699,6 +722,7 @@ impl App {
     fn subscription(&self) -> Subscription<Msg> {
         Subscription::batch([
             self.sampling(),
+            self.companion.subscription(),
             iced::time::every(Duration::from_secs(1)).map(|_| Msg::Check),
             window::resize_events().map(|(_, size)| Msg::Resize(size)),
             if self.tween.is_some() {
@@ -722,7 +746,11 @@ impl App {
         ) {
             self.dirty = Some(Instant::now());
         }
-        if self.log.data.is_empty() && !matches!(msg, Msg::Reading(_) | Msg::Resize(_) | Msg::Check)
+        if self.log.data.is_empty()
+            && !matches!(
+                msg,
+                Msg::Reading(_) | Msg::Resize(_) | Msg::Check | Msg::Tray(_) | Msg::Delivered(_)
+            )
         {
             return Task::none();
         }
@@ -730,7 +758,14 @@ impl App {
             return task;
         }
         match msg {
+            Msg::Tray(action) => return self.tray_action(action),
+            Msg::Delivered(result) => {
+                if let Some(delivered) = result {
+                    self.companion.delivery_failed = !delivered;
+                }
+            }
             Msg::Check => {
+                self.refresh_tray();
                 if self
                     .dirty
                     .is_some_and(|t| t.elapsed() > Duration::from_millis(400))
@@ -751,7 +786,9 @@ impl App {
                     if !self.log.data.is_empty() && self.motion && self.hold.is_none() {
                         self.tween = Some(Instant::now());
                     }
+                    let previous = self.log.active;
                     self.log.push(sample, self.selected);
+                    let notice = self.new_notice(previous);
                     if let Some(sample) = self.log.data.back() {
                         self.watches.update(sample);
                         if let Some(tool) = &mut self.tool {
@@ -764,6 +801,9 @@ impl App {
                     }
                     if self.hold.is_some_and(|v| v.0 < self.log.first()) {
                         self.seek(self.log.first());
+                    }
+                    if let Some(n) = notice {
+                        return self.dispatch(n);
                     }
                 }
             }
@@ -899,6 +939,7 @@ impl App {
                 }
             }
             Msg::Pause => {
+                self.companion.cancel();
                 self.paused = !self.paused;
                 self.log.interrupt();
                 self.ending.stage = end::Stage::Idle;
@@ -1289,6 +1330,7 @@ impl canvas::Program<Msg> for App {
         b: Rect,
         cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
+        let _palette = self.options.palette.activate();
         let mut f = Frame::new(renderer, b.size());
         let s = self.size();
         let z = self.scale();

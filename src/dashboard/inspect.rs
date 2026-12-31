@@ -21,6 +21,7 @@ pub(super) fn pressure_color(col: u32, pressure: f32) -> u32 {
     }
 }
 fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let (a, b) = (settings::ink(a), settings::ink(b));
     let channel = |i: u32| {
         let x = ((a >> i) & 255) as f32;
         let y = ((b >> i) & 255) as f32;

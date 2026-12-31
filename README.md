@@ -47,6 +47,7 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 | `/` | Filter processes by name or PID. Click a column to sort, scroll to browse, or click a row to follow that process. |
 | `I` | Inspect the selected process. Without a selection, open individual rankings. |
 | `G` or `J` | Show app groups or individual rankings. Use `1`–`4` to choose a metric. |
+| `,` | Open Preferences for layout slots, palettes, the tray and notifications. |
 | `W` | Open the watchlist. In the inspector, `V` adds or removes a watch. |
 | `K` or `Delete` | End the selected process. Confirm with `Enter` or the button; `Esc` cancels. If it keeps running, repeat to force quit. On Windows this always force quits. |
 | `Space` | Pause or resume recording. |
@@ -70,7 +71,7 @@ Press **R** and hover over a CPU or RAM marker for a preview. Click the marker t
 - **RAM** compares resident bytes at the marker with the last reading before the spike. Shared memory and system caches can make process totals differ from system usage.
 - **Coverage** depends on the polling interval. The recorder saves each summary as the marker fires so it survives process list compaction. A process needs comparable readings to rank. Starts and exits compare PID and start time from the oldest CPU baseline reading or the last pre-spike RAM reading to the marker. The busiest newcomer appears separately. Its CPU figure uses the event average when available, otherwise the labeled marker reading. An incomplete count flags existing processes with missing CPU readings. Changes between samples can go unseen. The results show correlation.
 
-CPU and RAM markers appear once per episode after two seconds at or above the configured threshold. Sustained alerts appear in the toolbar after `[alerts].min_duration_seconds` (10 by default). Setting `enabled = false` disables sustained alerts and keeps the bookmarks. Pausing or losing sampling continuity resets the timers. Desktop notifications remain inactive.
+CPU and RAM markers appear once per episode after two seconds at or above the configured threshold. Sustained alerts appear in the toolbar after `[alerts].min_duration_seconds` (10 by default). Setting `enabled = false` disables sustained alerts and keeps the bookmarks. Pausing or losing sampling continuity resets the timers. Desktop notifications are off by default.
 
 **Migration from 0.4.1.** The CPU marker and glow now use the same threshold as CPU alerts. The default moves from 85% to 90%. To restore the earlier marker threshold, set `cpu_percent = 85.0` in the existing `[alerts]` section. This also changes CPU alerts. The RAM default remains 90%.
 
@@ -98,6 +99,17 @@ Select a row and choose **Inspect** or press **I**. The panel shows process stat
 - **G** groups processes under the highest observed parent below the system launcher. Click a group, or use the arrows and **Enter**, to see its members. Grouping describes process ancestry. It can split an application across several groups. Shared pages can contribute to more than one resident-memory total.
 - **J** ranks individuals by CPU, resident memory, combined disk I/O or combined network traffic. Disk rates require an observed counter. Network rates currently require macOS. A group with only some counters shows a lower bound. Trimmed recordings may omit helpers. Older files without parent data show individuals.
 - **Enter** on an individual detail follows that identity in the normal charts. Group and inspector views cannot end processes. Ending a process requires one confirmed selection in the live dashboard.
+
+### Desktop preferences in 0.8.0
+
+Press **comma** in the full dashboard, or open **? → Preferences**. The **Original** palette keeps the 0.4.1 surfaces and gauge bands. **C** cycles through Original, High contrast and Blue and gold. The two alternatives also label load bands with words. **A** turns gauge motion on or off and **T** toggles transparency.
+
+- **Layouts.** Arrange panels with **E** and adjust the rail width. Leave Arrange, open Preferences, press **S** and choose **1**, **2** or **3** to save or replace a layout. Press a number without **S** to apply it. Other preferences and the recorder stay as they were.
+- **Notifications.** Turn them on with **N** or set `desktop_notifications = true` under `[alerts]`. The dashboard remembers an explicit override beside the TOML file. Setting `enabled = false` always wins. **Z** snoozes for 15 minutes or resumes. Each sustained CPU or RAM episode requests one notification, with a single banner for simultaneous crossings. Banners contain system percentages only. Paused, previewed, held, snoozed and archived readings send no notifications. There is no catch-up. The OS controls delivery and may require permission.
+- **Menu bar or tray.** Turn it on with **P** in Preferences. It shows CPU and memory, offers snooze and lets you minimize, restore or quit. Closing the window still quits. Linux needs a D-Bus session and a desktop that displays StatusNotifierItem icons. Normal window controls work without a tray host.
+- **Battery.** Thermals shows the first available system battery percentage. A plus sign means charging. The readout disappears when charge data is unavailable.
+
+Preferences save automatically beside the configuration file. A standalone `--replay` session leaves those files alone, disables the tray and never starts live monitoring.
 
 ## Current Release
 

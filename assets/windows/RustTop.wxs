@@ -14,7 +14,9 @@
           <File Id="RustTopExe" Name="rust_top.exe" Source="$(ExePath)" KeyPath="yes" />
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="RustTop"
                     Target="[#RustTopExe]" WorkingDirectory="INSTALLFOLDER"
-                    Description="RustTop System Monitor" Icon="RustTop.ico" />
+                    Description="RustTop System Monitor" Icon="RustTop.ico">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="io.github.sudoshi.RustTop" />
+          </Shortcut>
         </Component>
       </Directory>
     </StandardDirectory>

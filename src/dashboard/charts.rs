@@ -271,7 +271,11 @@ impl App {
                 f,
                 x,
                 y + 25.,
-                ["CPU threads", "Thermals & power", "Network  ›", "Storage"][i],
+                if i == 1 && s.battery.is_some() && w < 244. {
+                    "Thermals"
+                } else {
+                    ["CPU threads", "Thermals & power", "Network  ›", "Storage"][i]
+                },
             );
             match i {
                 0 => {
@@ -339,6 +343,22 @@ impl App {
                     }
                 }
                 1 => {
+                    if let Some(battery) = s.battery {
+                        let suffix = if battery.charging { " +" } else { "" };
+                        let caption = if w >= 266. || (194. ..244.).contains(&w) {
+                            "Battery "
+                        } else {
+                            "Bat "
+                        };
+                        end(
+                            f,
+                            right,
+                            y + 25.,
+                            format!("{caption}{}%{suffix}", battery.percent),
+                            12.,
+                            MUT,
+                        );
+                    }
                     let rows = [
                         ("CPU", s.cpu_temp, "°C", 100.),
                         ("GPU", s.gpu.temp, "°C", 100.),

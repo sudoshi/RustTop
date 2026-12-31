@@ -1,7 +1,7 @@
 //! One owner for all OS handles. A bounded stream prevents a slow UI from building a backlog.
 use crate::metrics::{
-    disk::DiskMetrics, gpu::GpuMetrics, memory::MemoryMetrics, network::NetworkMetrics,
-    sensors::SensorMetrics,
+    battery::BatteryMetrics, disk::DiskMetrics, gpu::GpuMetrics, memory::MemoryMetrics,
+    network::NetworkMetrics, sensors::SensorMetrics,
 };
 use iced::futures::channel::mpsc;
 use std::{
@@ -35,6 +35,22 @@ pub struct Gpu {
     pub clock: Option<u64>,
     pub vram: Option<(u64, u64)>,
 }
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Charge {
+    pub percent: u8,
+    pub charging: bool,
+}
+impl Charge {
+    fn read(b: &BatteryMetrics) -> Option<Self> {
+        b.batteries.iter().find_map(|p| {
+            let pct = p.capacity_percent.filter(|v| (0. ..=100.).contains(v))?;
+            Some(Self {
+                percent: pct.round() as u8,
+                charging: p.status.eq_ignore_ascii_case("charging"),
+            })
+        })
+    }
+}
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Sample {
     pub ms: u64,
@@ -56,6 +72,8 @@ pub struct Sample {
     pub wired: Option<u64>,
     pub swap: [u64; 2],
     pub pressure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<Charge>,
     pub network: [u64; 2],
     pub totals: [u64; 2],
     pub interfaces: Vec<(String, u64, u64)>,
@@ -172,6 +190,7 @@ pub struct Collector {
     sys: System,
     physical: Option<usize>,
     memory: MemoryMetrics,
+    battery: BatteryMetrics,
     net: NetworkMetrics,
     disk: DiskMetrics,
     gpu: GpuMetrics,
@@ -187,6 +206,7 @@ impl Collector {
             sys: System::new(),
             physical: System::physical_core_count(),
             memory: MemoryMetrics::new(),
+            battery: BatteryMetrics::new(),
             net: NetworkMetrics::new(),
             disk: DiskMetrics::new(),
             sensors: SensorMetrics::new(),
@@ -232,7 +252,9 @@ impl Collector {
             .slow
             .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
         {
-            self.slow = Some(now);
+            if self.slow.replace(now).is_some() {
+                self.battery.update();
+            }
             self.sys.refresh_cpu_frequency();
             self.disk.update_full();
             self.sensors.update();
@@ -340,6 +362,7 @@ impl Collector {
             wired: m.wired_memory,
             swap: [m.used_swap, m.total_swap],
             pressure: m.pressure_level.map(str::to_owned),
+            battery: Charge::read(&self.battery),
             network: [self.net.total_rx_rate, self.net.total_tx_rate],
             totals: [
                 self.net.interfaces.iter().map(|n| n.received_bytes).sum(),

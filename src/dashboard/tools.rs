@@ -4,6 +4,7 @@ use iced::keyboard::{key::Named, Key as K};
 
 pub(super) enum Tool {
     Help(Option<Box<Tool>>),
+    Preferences(settings::Pane),
     Library,
     Processes(Box<inspector::Pane>),
     Compare(Box<compare::Pair>),
@@ -18,6 +19,10 @@ pub(super) fn export_button(b: Rect) -> Rect {
     r(b.x + b.width - 208., b.y + 14., 104., 30.)
 }
 
+fn preferences_button(b: Rect) -> Rect {
+    r(b.x + b.width - 258., b.y + 14., 148., 30.)
+}
+
 fn names_button(b: Rect) -> Rect {
     r(b.x + 18., b.y + b.height - 43., 168., 30.)
 }
@@ -30,7 +35,7 @@ fn save_button(b: Rect) -> Rect {
 }
 
 pub(super) fn keypress(k: K, m: keyboard::Modifiers) -> Option<Msg> {
-    if m.command() || m.alt() {
+    if (m.command() && k.as_ref() != K::Character(",")) || m.alt() {
         return None;
     }
     if m.shift() && k.as_ref() == K::Character("/") {
@@ -89,6 +94,18 @@ impl App {
             }
             return Some(Task::none());
         }
+        let preferences = (key == Some(K::Character(",")) && self.filter.is_none())
+            || (matches!(self.tool, Some(Tool::Help(None))) && click(preferences_button(b)));
+        if preferences && !self.edit && !self.mini {
+            match self.tool {
+                Some(Tool::Preferences(_)) => self.dismiss_tool(),
+                Some(Tool::Help(None)) | None => {
+                    self.show_tool(Tool::Preferences(Default::default()))
+                }
+                _ => {}
+            }
+            return Some(Task::none());
+        }
         if self.tool.is_none() {
             if self.drawer().is_some()
                 && (key == Some(K::Character("x")) || click(export_button(b)))
@@ -113,6 +130,10 @@ impl App {
         {
             self.tool = None;
             return None;
+        }
+        if matches!(self.tool, Some(Tool::Preferences(_))) {
+            self.preferences_input(msg);
+            return Some(Task::none());
         }
         if matches!(self.tool, Some(Tool::Processes(_))) {
             self.process_input(msg);
@@ -163,6 +184,8 @@ impl App {
                         save_button(b).contains(q)
                     }
             }
+            Some(Tool::Preferences(pane)) => self.preferences_pointer(q, pane),
+            Some(Tool::Help(None)) => preferences_button(b).contains(q),
             Some(Tool::Library) => self.library_pointer(q),
             Some(Tool::Processes(pane)) => self.process_pointer(pane, q),
             Some(Tool::Compare(_)) => self.pair_metric(q).is_some(),
@@ -173,6 +196,7 @@ impl App {
     pub(super) fn draw_tool(&self, f: &mut Frame, tool: &Tool) {
         match tool {
             Tool::Help(_) => self.draw_help(f),
+            Tool::Preferences(pane) => self.draw_preferences(f, pane),
             Tool::Library => self.draw_library(f),
             Tool::Processes(pane) => self.draw_processes(f, pane),
             Tool::Compare(pair) => self.draw_pair(f, pair),
@@ -228,6 +252,9 @@ impl App {
         let b = self.processes();
         title(f, b.x + 18., b.y + 29., "Keyboard shortcuts");
         button(f, drawer::close_rect(b), "Close", false);
+        if matches!(self.tool, Some(Tool::Help(None))) {
+            button(f, preferences_button(b), ",   Preferences", false);
+        }
         let groups: [(&str, &[(&str, &str)]); 2] = [
             (
                 "DASHBOARD",

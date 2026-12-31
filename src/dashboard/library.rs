@@ -135,6 +135,7 @@ impl App {
         recording: Recording,
         standalone: bool,
     ) {
+        self.companion.cancel();
         let loaded = recording.into_history();
         let old = std::mem::replace(&mut self.log, loaded);
         let watches = std::mem::take(&mut self.watches);

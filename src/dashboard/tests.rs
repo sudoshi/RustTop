@@ -976,3 +976,199 @@ mod inspector_flow {
         assert_eq!(families::parent(s, &s.tasks[1]).unwrap().key, (10, 1));
     }
 }
+
+mod desktop_use {
+    use super::*;
+    use crate::desktop::Notice;
+    use iced_winit::runtime::task::into_stream;
+
+    fn press(a: &mut App, key: &'static str) {
+        let _ = a.update(Msg::Key(keyboard::Key::Character(key.into())));
+    }
+
+    // Count the actual OS dispatch requests without running their futures.
+    fn delivered(a: &mut App, ms: u64, cpu: f32, ram: f32) -> bool {
+        let mut s = sample(ms, cpu);
+        s.ram = ram;
+        into_stream(a.update(Msg::Reading(Arc::new(s)))).is_some()
+    }
+
+    #[test]
+    fn notifications_are_one_per_sustained_episode_and_coalesce() {
+        assert_eq!(
+            Notice::rising([false, false], [true, true], [92., 96.]),
+            Some(Notice {
+                cpu: Some(92.),
+                ram: Some(96.)
+            })
+        );
+        assert_eq!(
+            Notice::rising([true, false], [true, true], [99., 94.]),
+            Some(Notice {
+                cpu: None,
+                ram: Some(94.)
+            })
+        );
+        assert_eq!(
+            Notice::rising([false; 2], [true; 2], [f32::NAN, f32::INFINITY]),
+            None
+        );
+        let mut a = app();
+        assert!(!a.notifying() && !a.options.tray);
+        a.log.alerts.min_duration_seconds = 3;
+        for ms in (0..=4000).step_by(500) {
+            assert!(!delivered(&mut a, ms, 96., 96.));
+        }
+        a.log.alerts.desktop_notifications = true;
+        assert!(!delivered(&mut a, 4500, 96., 96.)); // no catch-up
+        assert!(!delivered(&mut a, 5000, 20., 20.));
+        for ms in (5500..=10_000).step_by(500) {
+            assert_eq!(delivered(&mut a, ms, 96., 96.), ms == 8500);
+        }
+        assert!(!delivered(&mut a, 10_000, 20., 20.)); // duplicate
+        assert!(!delivered(&mut a, 10_500, 96., 20.));
+        for ms in (11_000..=15_000).step_by(500) {
+            assert_eq!(delivered(&mut a, ms, 96., 96.), ms == 14_000);
+        }
+        a.log.alerts.min_duration_seconds = 0;
+        assert!(delivered(&mut a, 19_000, 96., 96.)); // gap
+        assert!(!delivered(&mut a, 19_500, 96., 96.));
+        let _ = a.update(Msg::Pause);
+        assert!(!delivered(&mut a, 20_000, 96., 96.));
+        let _ = a.update(Msg::Pause);
+        assert!(delivered(&mut a, 20_500, 96., 96.));
+    }
+
+    #[test]
+    fn snooze_and_replay_do_not_queue_old_alerts() {
+        let mut a = app();
+        a.log.alerts.min_duration_seconds = 0;
+        assert!(!delivered(&mut a, 0, 10., 10.));
+        press(&mut a, ",");
+        press(&mut a, "n");
+        press(&mut a, "z");
+        assert!(a.notifying() && a.companion.muted());
+        assert!(!delivered(&mut a, 500, 96., 96.));
+        a.companion.snooze = Some(Instant::now());
+        assert!(!delivered(&mut a, 1000, 96., 96.));
+        assert!(!delivered(&mut a, 1500, 10., 10.));
+        assert!(delivered(&mut a, 2000, 96., 96.));
+        press(&mut a, "z");
+        press(&mut a, "z");
+        assert!(!a.companion.muted());
+        assert!(!delivered(&mut a, 2500, 96., 96.));
+        press(&mut a, ",");
+        a.seek(0);
+        assert!(!delivered(&mut a, 3000, 20., 20.));
+        assert!(!delivered(&mut a, 3500, 95., 95.));
+        a.return_live();
+        assert!(!delivered(&mut a, 4000, 95., 95.));
+        let rec = archive::Recording::capture(&a.log);
+        a.enter_archive(std::path::Path::new("fixture"), rec, true);
+        a.options.tray = true;
+        let _ = a.update(Msg::Check);
+        assert!(!a.notifying() && a.companion.tray.is_none());
+        assert!(!delivered(&mut a, 6000, 96., 96.));
+        assert_eq!(a.log.last(), 4000);
+        press(&mut a, ",");
+        press(&mut a, "n");
+        press(&mut a, "p");
+        assert_eq!(a.options.notifications, Some(true));
+        assert!(a.companion.tray.is_none());
+    }
+
+    #[test]
+    fn disabled_alerts_and_missing_desktop_services_leave_the_window_usable() {
+        let mut a = app();
+        a.options.tray = true;
+        a.companion.tray_failed = true;
+        a.log.alerts.enabled = false;
+        a.log.alerts.desktop_notifications = true;
+        a.log.alerts.min_duration_seconds = 0;
+        for ms in (0..=3000).step_by(500) {
+            assert!(!delivered(&mut a, ms, 96., 96.));
+        }
+        assert!(!a.log.events.is_empty());
+        assert!(a.log.get(3000).battery.is_none());
+        let _ = a.update(Msg::Check);
+        assert!(a.companion.tray.is_none());
+        assert!(into_stream(a.update(Msg::Tray(crate::desktop::Action::Quit))).is_none());
+        press(&mut a, ",");
+        press(&mut a, "n");
+        assert!(!a.notifying());
+        press(&mut a, "p");
+        assert!(!a.options.tray && !a.companion.tray_failed);
+        let _ = a.update(Msg::Delivered(Some(false)));
+        assert!(a.companion.delivery_failed);
+        press(&mut a, "m");
+        assert!(a.mini && a.tool.is_none());
+    }
+
+    #[test]
+    fn original_palette_is_unchanged_and_scoped_to_one_frame() {
+        use settings::{ink, Palette::*};
+        assert_eq!(Preferences::default().options.palette, Original);
+        for col in [0x191b1e, BACKDROP, WH, MUT, DIM, RED, GN, OR, CY, PU] {
+            assert_eq!(ink(col), col);
+        }
+        {
+            let _blue = BlueGold.activate();
+            assert_eq!(Load::between(0., 0., 1.).color, 0x76c9f6);
+            assert_eq!(Load::between(98., 98., 1.).color, 0xf0a6d4);
+            assert!(settings::annotate());
+            {
+                let _contrast = Contrast.activate();
+                assert_eq!(ink(WH), 0xffffff);
+                assert_eq!(ink(DIM), 0xd5dadd);
+            }
+            assert_eq!(ink(RED), 0xf0a6d4);
+        }
+        assert_eq!(ink(RED), RED);
+        assert!(!settings::annotate());
+    }
+
+    #[test]
+    fn saved_layouts_restore_only_valid_permutations_and_survive_old_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.dashboard.json");
+        std::fs::write(&path, br#"{"motion":false,"split":248}"#).unwrap();
+        let old = Preferences::read(Some(&path));
+        assert!(!old.motion && !old.options.tray && old.options.notifications.is_none());
+        let mut a = app();
+        a.path = Some(path.clone());
+        assert!(!delivered(&mut a, 0, 5., 5.));
+        a.ending.stage = end::Stage::Confirm;
+        press(&mut a, "?");
+        let q = p(a.processes().x + a.processes().width - 180., TOP + 25.);
+        assert!(a.tool_pointer(q));
+        let _ = a.update(Msg::Down(q));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        assert!(matches!(a.tool, Some(tools::Tool::Preferences(_))));
+        a.split = MAX_SPLIT;
+        a.tiles.swap(0, 2);
+        a.cards.swap(1, 2);
+        press(&mut a, "c");
+        press(&mut a, "s");
+        press(&mut a, "2");
+        let saved = Preferences::read(Some(&path));
+        assert_eq!(saved.options.palette, settings::Palette::Contrast);
+        let mut b = app();
+        b.options = saved.options;
+        assert!(!delivered(&mut b, 0, 3., 5.));
+        press(&mut b, ",");
+        press(&mut b, "2");
+        assert_eq!((b.split, b.tiles, b.cards), (a.split, a.tiles, a.cards));
+        let mut broken: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        broken["options"]["layouts"][1]["tiles"][0] = 25.into();
+        std::fs::write(&path, serde_json::to_vec(&broken).unwrap()).unwrap();
+        b.options = Preferences::read(Some(&path)).options;
+        b.split = SPLIT;
+        press(&mut b, "2");
+        assert_eq!(b.split, SPLIT);
+        assert_eq!(b.options.palette, settings::Palette::Contrast);
+        b.path = Some(dir.path().join("missing").join("prefs.json"));
+        press(&mut b, "a");
+        assert!(b.save_failed);
+    }
+}

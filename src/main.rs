@@ -2,6 +2,7 @@ mod alerts;
 mod api;
 mod config;
 mod dashboard;
+mod desktop;
 mod export;
 mod metrics;
 

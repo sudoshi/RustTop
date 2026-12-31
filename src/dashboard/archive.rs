@@ -72,6 +72,7 @@ impl SavedSample {
             || s.threads.is_empty()
             || s.threads.iter().any(|v| !pct(*v))
             || s.gpu.busy.is_some_and(|v| !pct(v))
+            || s.battery.is_some_and(|v| v.percent > 100)
             || s.gpu.name.len() > 4096
             || s.gpu
                 .temp
