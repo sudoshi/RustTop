@@ -482,11 +482,11 @@ impl App {
         let hint_cy = footer_y + FOOTER_H / 2.;
         let hint = if let Some(key) = self.selected {
             format!(
-                "PID {} selected  ·  ↑/↓ change  ·  Esc close  ·  L live",
+                "PID {} selected  ·  Up/Down to switch  ·  Esc close  ·  L live",
                 key.0
             )
         } else {
-            "Click or ↑/↓ select process  ·  Esc close  ·  L live".to_string()
+            "Click a row or use Up/Down  ·  Esc close  ·  L live".to_string()
         };
         label(f, left, hint_cy, hint, 12., MUT);
     }

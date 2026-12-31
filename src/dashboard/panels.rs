@@ -9,8 +9,8 @@ impl App {
         line(f, p(168., 22.), p(168., 42.), 0x434649, 1., 1.);
         if self.edit {
             let hint = match self.layout_focus {
-                Some(7) => "Resize rail with ← →  ·  Tab",
-                Some(_) => "Move with ← →  ·  Tab to select",
+                Some(7) => "Arrow keys to resize  ·  Tab next",
+                Some(_) => "Arrow keys to move  ·  Tab next",
                 None => "Drag panels or press Tab",
             };
             label(f, 185., 32., hint, 14., WH);
