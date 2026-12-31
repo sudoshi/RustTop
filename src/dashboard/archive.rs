@@ -328,6 +328,14 @@ mod tests {
         let bytes = gzip.finish().unwrap();
         let h = Recording::decode(&bytes[..]).unwrap().into_history();
         assert_eq!(h.data.len(), 4);
+        let first = h.get(h.first());
+        assert!(first.archived);
+        assert_eq!(first.gpu.vram, Some((1024, 8192)));
+        assert_eq!(first.disks[0].mount_point, "/example");
+        assert_eq!(first.interfaces[0].0, "example0");
+        assert_eq!(first.pressure.as_deref(), Some("normal"));
+        assert_eq!(first.tasks[0].io, Some([100, 200]));
+        assert_eq!(first.tasks[0].net, Some([25, 50]));
         assert_eq!(h.events.len(), 2);
         assert_eq!(h.evidence[&(62000, 0)].rows[0].name.as_ref(), "Compiler");
         assert_eq!(h.evidence[&(62000, 1)].rows.len(), 5);
