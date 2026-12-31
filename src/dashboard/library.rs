@@ -19,6 +19,7 @@ pub(super) struct Library {
 pub(super) struct Replay {
     pub name: String,
     pub live: Option<History>,
+    watches: watch::Watchlist,
     paused: bool,
     recorder: bool,
 }
@@ -136,7 +137,9 @@ impl App {
     ) {
         let loaded = recording.into_history();
         let old = std::mem::replace(&mut self.log, loaded);
+        let watches = std::mem::take(&mut self.watches);
         let state = self.replay.get_or_insert_with(|| Replay {
+            watches,
             name: String::new(),
             live: (!standalone).then_some(old),
             paused: self.paused,
@@ -170,6 +173,7 @@ impl App {
         }
         if let Some(Replay {
             live: Some(mut live),
+            watches,
             paused,
             recorder,
             ..
@@ -177,6 +181,7 @@ impl App {
         {
             live.interrupt();
             self.log = live;
+            self.watches = watches;
             self.paused = paused;
             self.recorder = recorder;
             self.resume_after = Some(self.origin.elapsed().as_millis() as u64);

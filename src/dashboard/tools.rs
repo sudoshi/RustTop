@@ -5,6 +5,7 @@ use iced::keyboard::{key::Named, Key as K};
 pub(super) enum Tool {
     Help(Option<Box<Tool>>),
     Library,
+    Processes(Box<inspector::Pane>),
     Compare(Box<compare::Pair>),
     Report(Box<report::Preview>),
 }
@@ -113,6 +114,10 @@ impl App {
             self.tool = None;
             return None;
         }
+        if matches!(self.tool, Some(Tool::Processes(_))) {
+            self.process_input(msg);
+            return Some(Task::none());
+        }
         if matches!(self.tool, Some(Tool::Compare(_))) {
             let metric = match (msg, key) {
                 (_, Some(K::Character(s @ ("1" | "2" | "3" | "4")))) => {
@@ -159,6 +164,7 @@ impl App {
                     }
             }
             Some(Tool::Library) => self.library_pointer(q),
+            Some(Tool::Processes(pane)) => self.process_pointer(pane, q),
             Some(Tool::Compare(_)) => self.pair_metric(q).is_some(),
             _ => false,
         }
@@ -168,6 +174,7 @@ impl App {
         match tool {
             Tool::Help(_) => self.draw_help(f),
             Tool::Library => self.draw_library(f),
+            Tool::Processes(pane) => self.draw_processes(f, pane),
             Tool::Compare(pair) => self.draw_pair(f, pair),
             Tool::Report(preview) => self.draw_drawer(f, &preview.visible(), None),
         }
@@ -233,6 +240,8 @@ impl App {
                     ("A", "Gauge motion"),
                     ("1 – 4", "Metric details"),
                     ("/", "Find name or PID"),
+                    ("I / G", "Inspect / app groups"),
+                    ("J / W", "Ranked / watchlist"),
                     ("K / Del", "Request end"),
                     ("Enter", "Confirm end"),
                 ],

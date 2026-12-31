@@ -24,8 +24,10 @@ mod compare;
 mod drawer;
 mod end;
 mod evidence;
+mod families;
 mod history;
 mod inspect;
+mod inspector;
 mod library;
 mod live;
 mod overview;
@@ -33,6 +35,7 @@ mod report;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod watch;
 use history::History;
 use inspect::*;
 const W: f32 = 1320.;
@@ -274,6 +277,7 @@ struct App {
     paused: bool,
     edit: bool,
     log: History,
+    watches: watch::Watchlist,
     library: library::Library,
     replay: Option<library::Replay>,
     anchor: Option<u64>,
@@ -330,6 +334,7 @@ impl App {
             paused: false,
             edit: false,
             log,
+            watches: Default::default(),
             library: Default::default(),
             replay: None,
             anchor: None,
@@ -747,6 +752,12 @@ impl App {
                         self.tween = Some(Instant::now());
                     }
                     self.log.push(sample, self.selected);
+                    if let Some(sample) = self.log.data.back() {
+                        self.watches.update(sample);
+                        if let Some(tool) = &mut self.tool {
+                            tool.update_processes(sample, &self.watches);
+                        }
+                    }
                     self.resume_after = None;
                     if self.anchor.is_some_and(|p| p < self.log.first()) {
                         self.anchor = None;
@@ -986,6 +997,8 @@ impl App {
                     let cols = self.columns();
                     if self.end_target().is_some() && self.end_bar().contains(q) {
                         self.end_bar_down(q);
+                    } else if self.inspector_button().is_some_and(|b| b.contains(q)) {
+                        self.open_processes(inspector::Tab::Inspect);
                     } else if self.search().contains(q) {
                         self.filter.get_or_insert(String::new());
                     } else if (ROW_TOP - 34. ..ROW_TOP).contains(&q.y) && q.x < cols[3] + 16. {
@@ -1101,6 +1114,14 @@ impl App {
                             "r" if !self.mini => return self.update(Msg::Recorder),
                             "f" => return self.update(Msg::Float),
                             "l" => self.exit_archive(),
+                            "i" | "g" | "j" | "w" if !self.mini && !self.edit => {
+                                self.open_processes(match s {
+                                    "g" => inspector::Tab::Groups,
+                                    "j" => inspector::Tab::Ranked,
+                                    "w" => inspector::Tab::Watches,
+                                    _ => inspector::Tab::Inspect,
+                                });
+                            }
                             "o" if !self.mini && !self.edit => self.library_open(),
                             "b" if !self.mini && !self.edit => self.mark_time(),
                             "d" if !self.mini && !self.edit => self.compare_time(),
@@ -1205,6 +1226,9 @@ impl canvas::Program<Msg> for App {
             };
         }
         if !self.edit && tools::help_button().contains(p(q.x - self.extra(), q.y)) {
+            return I::Pointer;
+        }
+        if self.inspector_button().is_some_and(|b| b.contains(q)) {
             return I::Pointer;
         }
         if self.tool.is_some() {

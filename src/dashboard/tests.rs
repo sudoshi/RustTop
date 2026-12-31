@@ -104,6 +104,7 @@ fn scrolled_selection_follows_identity_across_sort_changes_and_pid_reuse() {
     let mut s = sample(500, 0.);
     s.tasks = (1..=50)
         .map(|pid| live::Process {
+            parent: None,
             key: (pid, 42),
             name: format!("test{pid}").into(),
             cpu: pid as f32,
@@ -161,6 +162,7 @@ mod ending {
         let mut a = app();
         let mut s = sample(500, 0.);
         s.tasks = vec![live::Process {
+            parent: None,
             key,
             name: "target".into(),
             cpu: 0.,
@@ -260,6 +262,7 @@ mod spikes {
 
     fn task(pid: u32, cpu: f32, memory: u64) -> live::Process {
         live::Process {
+            parent: None,
             key: (pid, 1),
             name: format!("Synthetic {pid}").into(),
             cpu,
@@ -729,5 +732,230 @@ mod spikes {
         let _ = a.update(key("l"));
         let _ = a.update(Msg::Pause);
         assert!(a.end_target().is_none());
+    }
+}
+
+mod inspector_flow {
+    use super::*;
+    use iced::keyboard::key::Named;
+    use live::Process;
+
+    fn process(pid: u32, started: u64, parent: Option<Key>, cpu: f32) -> Process {
+        Process {
+            key: (pid, started),
+            parent,
+            name: format!("Worker {pid}").into(),
+            cpu,
+            memory: pid as u64 * 2048,
+            status: sysinfo::ProcessStatus::Run,
+            io: Some([0, 1024]),
+            net: None,
+        }
+    }
+    fn reading(ms: u64, tasks: Vec<Process>) -> Arc<Sample> {
+        Arc::new(Sample {
+            ms,
+            time: "11:20:05".into(),
+            threads: vec![15.; 4],
+            tasks,
+            ..Default::default()
+        })
+    }
+    fn family(ms: u64) -> Arc<Sample> {
+        reading(
+            ms,
+            vec![
+                process(10, 1, None, 8.),
+                process(11, 2, Some((10, 1)), 24.),
+                process(12, 2, Some((11, 2)), 8.),
+                process(13, 3, None, 12.),
+            ],
+        )
+    }
+    fn key(a: &mut App, s: &'static str) {
+        let _ = a.update(Msg::Key(keyboard::Key::Character(s.into())));
+    }
+    fn named(a: &mut App, n: Named) {
+        let _ = a.update(Msg::Key(keyboard::Key::Named(n)));
+    }
+    fn send(a: &mut App, s: Arc<Sample>) {
+        let _ = a.update(Msg::Reading(s));
+    }
+
+    #[test]
+    fn verifies_parent_chain_and_tree_totals_across_restarts() {
+        let s = family(500);
+        let r = families::ranked(&s, 0, true, Some((10, 1)));
+        assert_eq!(r.len(), 5);
+        assert_eq!(
+            (r[0].key, r[0].members, r[0].value),
+            ((10, 1), 3, Some(10.))
+        );
+        assert!(r[1..=3].iter().all(|r| r.indented && !r.group()));
+        assert_eq!(r[1].key, (10, 1));
+        let ram = families::ranked(&s, 1, true, None);
+        assert_eq!(ram[0].value, Some(33. * 2048.));
+        let mut changed = (*s).clone();
+        changed.tasks[0].key.1 = 4;
+        assert!(families::parent(&changed, &changed.tasks[1]).is_none());
+        assert_eq!(families::ranked(&changed, 0, true, None).len(), 3);
+        for bad in [(11, 1), (10, 3), (10, 0), (0, 1)] {
+            assert!(families::parent_key((11, 2), bad).is_none());
+        }
+        assert!(families::parent_key((11, 0), (10, 1)).is_none());
+        let malformed = reading(
+            10,
+            vec![
+                process(10, 1, Some((11, 1)), 3.),
+                process(11, 1, Some((10, 1)), 4.),
+            ],
+        );
+        assert_eq!(families::ranked(&malformed, 0, true, None).len(), 2);
+        let system = reading(
+            10,
+            vec![process(1, 1, None, 3.), process(11, 1, Some((1, 1)), 4.)],
+        );
+        assert_eq!(families::ranked(&system, 0, true, None).len(), 2);
+    }
+
+    #[test]
+    fn io_ranking_never_turns_missing_rates_into_zero() {
+        let mut s = (*family(1000)).clone();
+        s.tasks[0].io = None;
+        s.tasks[1].io = Some([1000, 3000]);
+        s.tasks[2].io = Some([0, 0]);
+        let rows = families::ranked(&s, 2, false, None);
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].key, rows[0].value), ((11, 2), Some(4000.)));
+        assert_eq!(rows[2].value, Some(0.));
+        let groups = families::ranked(&s, 2, true, None);
+        assert!(groups[0].partial);
+        assert_eq!(groups[0].value, Some(4000.));
+        assert!(families::ranked(&s, 3, true, None).is_empty());
+        s.tasks[2].net = Some([3, 4]);
+        let rows = families::ranked(&s, 3, false, None);
+        assert_eq!(
+            (rows.len(), rows[0].key, rows[0].value),
+            (1, (12, 2), Some(7.))
+        );
+    }
+
+    #[test]
+    fn inspector_tracks_exit_and_reuse_without_switching_the_watch() {
+        let mut a = app();
+        send(&mut a, family(500));
+        a.select(Some((11, 2)));
+        let button = a.inspector_button().unwrap();
+        let _ = a.update(Msg::Down(button.center()));
+        key(&mut a, "v");
+        let mut s = (*family(1000)).clone();
+        s.tasks[1].cpu = 40.;
+        s.tasks[1].memory = 1_000_000;
+        s.tasks[1].io = None;
+        send(&mut a, Arc::new(s));
+        send(&mut a, reading(1500, vec![]));
+        let w = a.watches.get((11, 2)).unwrap();
+        assert_eq!(w.state(a.log.get(1500)), "No longer listed");
+        assert_eq!(w.first.cpu, 6.);
+        assert_eq!(w.last.cpu, 10.);
+        assert_eq!(w.last.values()[2], None);
+        assert_eq!(w.last.parent.as_ref().unwrap().0, (10, 1));
+        send(&mut a, reading(1_000_000, vec![process(11, 9, None, 99.)]));
+        assert_eq!(a.log.data.len(), 1);
+        let w = a.watches.get((11, 2)).unwrap();
+        assert_eq!(w.state(a.log.get(a.held())), "PID reused");
+        assert_eq!(w.last.task.memory, 1_000_000);
+        assert_eq!((w.first.ms, w.last.ms), (500, 1000));
+        let pinned = watch::Track::at(&a.log, w.key(), a.held(), Some(w), None).unwrap();
+        assert_eq!(pinned.last.cpu, 10.);
+        key(&mut a, "w");
+        named(&mut a, Named::Enter);
+        key(&mut a, "k");
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        named(&mut a, Named::Enter);
+        assert_eq!(a.selected, Some((11, 2)));
+        key(&mut a, "k");
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+    }
+
+    #[test]
+    fn groups_never_target_multiple_processes_or_confirm_actions() {
+        let mut a = app();
+        send(&mut a, family(0));
+        a.select(Some((10, 1)));
+        key(&mut a, "k");
+        assert_eq!(a.ending.stage, end::Stage::Confirm);
+        key(&mut a, "g");
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        assert!(a.end_target().is_none());
+        named(&mut a, Named::Enter);
+        named(&mut a, Named::ArrowDown);
+        named(&mut a, Named::ArrowDown);
+        named(&mut a, Named::Enter);
+        named(&mut a, Named::Delete);
+        assert!(a.end_target().is_none());
+        key(&mut a, "v");
+        assert!(a.watches.get((11, 2)).is_some());
+        named(&mut a, Named::Enter);
+        assert_eq!(a.end_target(), Some((11, 2)));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        key(&mut a, "k");
+        assert_eq!(a.ending.stage, end::Stage::Confirm);
+        named(&mut a, Named::Escape);
+    }
+
+    #[test]
+    fn watchlist_is_bounded_and_separate_from_a_recording() {
+        let mut a = app();
+        send(
+            &mut a,
+            reading(
+                0,
+                (1..=12)
+                    .map(|i| process(i, if i == 1 { 0 } else { 1 }, None, 2.))
+                    .collect(),
+            ),
+        );
+        for task in &a.log.get(0).tasks {
+            let t = watch::Track::at(&a.log, task.key, 0, None, None).unwrap();
+            a.watches.toggle(&t);
+        }
+        assert_eq!(a.watches.0.len(), watch::LIMIT);
+        assert!(a.watches.get((1, 0)).is_none());
+        let source = archive::Recording::capture(&a.log);
+        a.enter_archive(std::path::Path::new("test.rusttop"), source, false);
+        assert!(a.watches.0.is_empty());
+        a.select(Some((10, 1)));
+        key(&mut a, "i");
+        key(&mut a, "v");
+        assert!(a.watches.get((10, 1)).is_some());
+        assert!(a.end_target().is_none());
+        key(&mut a, "l");
+        assert_eq!(a.watches.0.len(), watch::LIMIT);
+        assert!(a.watches.get((10, 1)).is_none());
+        assert!(a.selected.is_none());
+    }
+
+    #[test]
+    fn inspector_honors_marker_and_history_gaps_without_future_readings() {
+        let mut h = History::new(500);
+        for ms in [0, 500, 1000, 3000, 3500] {
+            h.push(
+                reading(ms, vec![process(20, 30, None, ms as f32 / 100.)]),
+                None,
+            );
+        }
+        let now = watch::Track::at(&h, (20, 30), 3500, None, Some(500)).unwrap();
+        assert!(now.partial);
+        assert_eq!((now.first.ms, now.last.ms), (500, 3500));
+        let earlier = watch::Track::at(&h, (20, 30), 1000, Some(&now), None).unwrap();
+        assert!(!earlier.partial);
+        assert_eq!((earlier.first.ms, earlier.last.ms), (500, 1000));
+        let path = tempfile::tempdir().unwrap();
+        h.push(family(4000), None);
+        let file = archive::Recording::capture(&h).save(path.path()).unwrap();
+        let saved = archive::Recording::load(&file).unwrap().into_history();
+        let s = saved.get(4000);
+        assert_eq!(families::parent(s, &s.tasks[1]).unwrap().key, (10, 1));
     }
 }

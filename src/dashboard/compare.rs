@@ -306,6 +306,7 @@ mod tests {
         let mut h = History::new(500);
         assert!(Pair::new(&h, 0, 500).is_none());
         let task = |key, name: &str, cpu| Process {
+            parent: None,
             key,
             name: name.into(),
             cpu,
@@ -354,6 +355,7 @@ mod tests {
         for ms in [500, 3000] {
             let tasks = (1..=3)
                 .map(|id| Process {
+                    parent: None,
                     key: (id, if id == 2 { ms } else { 1 }),
                     name: "P".into(),
                     cpu: if ms == 500 { 10. } else { 50. },

@@ -252,6 +252,11 @@ impl App {
                 OR,
             );
         }
+        if !v.probing {
+            if let Some(b) = self.inspector_button() {
+                button(f, b, "I   Inspect", false);
+            }
+        }
         label(f, x + 106., cy, rows.len(), 12.5, MUT);
         let search = shape(field, 7.);
         f.fill(&search, c(0x121416, 1.));

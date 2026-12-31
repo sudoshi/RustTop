@@ -303,6 +303,7 @@ mod tests {
                     ram: percent,
                     time: "12:30:10".into(),
                     tasks: vec![super::super::live::Process {
+                        parent: None,
                         key: (100, 500),
                         name: "Example".into(),
                         memory: ms,

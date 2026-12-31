@@ -27,6 +27,7 @@ fn profile(busy: bool) {
         total: 32 << 30,
         tasks: (0..1000)
             .map(|i| live::Process {
+                parent: None,
                 key: (i + 100, 42),
                 name: format!("synthetic-{i}").into(),
                 cpu: 0.,

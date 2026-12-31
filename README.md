@@ -45,6 +45,9 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 | `T` | Toggle transparent gaps. |
 | `1` through `4` | Inspect CPU, RAM, GPU or network details. |
 | `/` | Filter processes by name or PID. Click a column to sort, scroll to browse, or click a row to follow that process. |
+| `I` | Inspect the selected process. Without a selection, open individual rankings. |
+| `G` or `J` | Show app groups or individual rankings. Use `1`–`4` to choose a metric. |
+| `W` | Open the watchlist. In the inspector, `V` adds or removes a watch. |
 | `K` or `Delete` | End the selected process. Confirm with `Enter` or the button; `Esc` cancels. If it keeps running, repeat to force quit. On Windows this always force quits. |
 | `Space` | Pause or resume recording. |
 | `R` | Show the recorder and select a 5, 15 or 60 minute window. |
@@ -86,6 +89,15 @@ Select a recording with the arrow keys and press **Enter**. Opening a recording 
 To compare two times, click the timeline, choose **Mark A**, move to a second reading and choose **Compare**. Without a mark, comparison uses the preceding sample. Press **1–4** to rank by CPU, memory, disk or network. The table shows the largest absolute changes with their signs, matching both PID and known start time. CPU is a share of the whole machine. Disk and network use combined rates. Missing readings stay unavailable. “Partial” flags gaps, trimmed lists, unmatched processes or unavailable measurements. The comparison counts rows found only on one side, and shows the busiest verified process found only in B with its absolute reading. A missing row can also mean the list was trimmed. A mark expires when its sample leaves the buffer. An open comparison stays frozen.
 
 The `rusttop.recording` format uses gzip-compressed JSON Lines with a schema version 1 header followed by one line per sample. RustTop checks timestamps, ordering, bookmarks and the gzip checksum before switching sessions. The limits are 16,000 samples, 2.5 million process observations, 8 MiB per line and 512 MiB uncompressed. Select a shorter window if a recording exceeds them.
+
+### Process inspector and watchlist in 0.7.0
+
+Select a row and choose **Inspect** or press **I**. The panel shows process status, start time, verified parent when available, whole-machine CPU share, resident memory, and separate read, write, receive and send rates. The two readings start up to 60 seconds apart. Mark A in the recorder to use a specific earlier sample. Changes are measured from the first reading to the last one observed. Missing measurements stay blank or show a dash.
+
+- **V** keeps these readings on a watchlist of up to eight processes for this session. **W** shows the list. You can open a watch after its process exits. A new process using the same PID has a different identity when its start time changes. Start times have one-second resolution. Unknown start times disable watches and process control. Each archive has a separate watchlist.
+- **G** groups processes under the highest observed parent below the system launcher. Click a group, or use the arrows and **Enter**, to see its members. Grouping describes process ancestry. It can split an application across several groups. Shared pages can contribute to more than one resident-memory total.
+- **J** ranks individuals by CPU, resident memory, combined disk I/O or combined network traffic. Disk rates require an observed counter. Network rates currently require macOS. A group with only some counters shows a lower bound. Trimmed recordings may omit helpers. Older files without parent data show individuals.
+- **Enter** on an individual detail follows that identity in the normal charts. Group and inspector views cannot end processes. Ending a process requires one confirmed selection in the live dashboard.
 
 ## Current Release
 
@@ -277,6 +289,12 @@ src/
 │   ├── evidence.rs            # CPU and RAM comparisons at each marker
 │   ├── drawer.rs              # What changed? view and row selection
 │   ├── inspect.rs             # Detail views and recorder controls
+│   ├── archive.rs             # Versioned recording files
+│   ├── library.rs             # Read-only replay and file controls
+│   ├── compare.rs             # Comparisons between selected samples
+│   ├── inspector.rs           # Process inspection and rankings
+│   ├── families.rs            # Parent identity and group totals
+│   ├── watch.rs               # Bounded watchlist readings
 │   └── live.rs                # Background sampling
 └── metrics/                   # Data collection with no GUI dependencies
     ├── battery.rs             # Battery capacity/health/status

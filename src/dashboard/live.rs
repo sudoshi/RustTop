@@ -15,6 +15,9 @@ pub type Key = (u32, u64);
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Process {
     pub key: Key,
+    /// A PID alone cannot identify a parent after it exits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Key>,
     pub name: Arc<str>,
     pub cpu: f32,
     pub memory: u64,
@@ -126,6 +129,9 @@ impl Traffic {
                 continue;
             };
             let key = (pid, proc.start_time());
+            if key.1 == 0 {
+                continue;
+            }
             self.totals.insert(key, counts);
             if let (Some(before), Some(dt)) = (old.get(&key), elapsed) {
                 self.rates.insert(
@@ -147,6 +153,19 @@ fn parse_traffic(line: &str) -> Option<(u32, [u64; 2])> {
     let rx = fields.next()?.parse().ok()?;
     let pid = fields.next()?.rsplit_once('.')?.1.parse().ok()?;
     Some((pid, [rx, tx]))
+}
+
+// An all-zero total is also what sysinfo reports when counters cannot be
+// read. Only rank an idle interval after the OS has supplied a nonzero total.
+fn disk_rates(d: sysinfo::DiskUsage, dt: Duration) -> Option<[u64; 2]> {
+    if dt.is_zero()
+        || d.total_read_bytes == 0 && d.total_written_bytes == 0
+        || d.read_bytes > d.total_read_bytes
+        || d.written_bytes > d.total_written_bytes
+    {
+        return None;
+    }
+    Some([d.read_bytes, d.written_bytes].map(|n| crate::metrics::network::calculate_rate(n, dt)))
 }
 
 pub struct Collector {
@@ -232,14 +251,19 @@ impl Collector {
                 .filter(|n| n.as_ref() == text)
                 .cloned()
                 .unwrap_or_else(|| Arc::from(text.as_ref()));
-            let io = self.names.contains_key(&key).then(|| {
-                let d = p.disk_usage();
-                [d.read_bytes, d.written_bytes]
-                    .map(|v| crate::metrics::network::calculate_rate(v, dt))
-            });
+            let io = if key.1 != 0 && self.names.contains_key(&key) {
+                disk_rates(p.disk_usage(), dt)
+            } else {
+                None
+            };
             names.insert(key, name.clone());
+            let parent = p.parent().and_then(|id| {
+                let parent = self.sys.process(id)?;
+                super::families::parent_key(key, (id.as_u32(), parent.start_time()))
+            });
             tasks.push(Process {
                 key,
+                parent,
                 name,
                 cpu: p.cpu_usage().max(0.),
                 memory: p.memory(),
@@ -361,6 +385,22 @@ pub fn stream(period: Duration, gpu: bool, origin: Instant) -> mpsc::Receiver<Ar
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distinguishes_unreadable_disk_counters_from_a_measured_idle_interval() {
+        let mut d = sysinfo::DiskUsage {
+            total_read_bytes: 0,
+            total_written_bytes: 0,
+            read_bytes: 0,
+            written_bytes: 0,
+        };
+        let dt = Duration::from_millis(500);
+        assert_eq!(disk_rates(d, dt), None);
+        d.total_read_bytes = 2048;
+        assert_eq!(disk_rates(d, dt), Some([0, 0]));
+        d.read_bytes = 100;
+        assert_eq!(disk_rates(d, dt), Some([200, 0]));
+    }
+
     #[test]
     fn process_network_counters() {
         assert_eq!(
