@@ -320,6 +320,20 @@ mod tests {
     }
 
     #[test]
+    fn opens_original_schema_one_fixture() {
+        // Keep the fixture independent of the current Serialize implementations.
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(include_bytes!("fixtures/recording-v1.jsonl"))
+            .unwrap();
+        let bytes = gzip.finish().unwrap();
+        let h = Recording::decode(&bytes[..]).unwrap().into_history();
+        assert_eq!(h.data.len(), 4);
+        assert_eq!(h.events.len(), 2);
+        assert_eq!(h.evidence[&(62000, 0)].rows[0].name.as_ref(), "Compiler");
+        assert_eq!(h.evidence[&(62000, 1)].rows.len(), 5);
+    }
+
+    #[test]
     fn archive_preserves_evidence_and_pause_gaps_without_replaying_alerts() {
         let dir = tempfile::tempdir().unwrap();
         let h = log();

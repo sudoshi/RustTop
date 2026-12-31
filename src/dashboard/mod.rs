@@ -379,7 +379,16 @@ impl App {
         }
     }
     fn save(&mut self) {
-        if self.dirty.take().is_none() || self.replay.is_some() {
+        // Offline launch never writes preferences. In-app replay keeps the
+        // live window length and can still save a pending layout change.
+        let live = match &self.replay {
+            Some(replay) => match &replay.live {
+                Some(live) => live,
+                None => return,
+            },
+            None => &self.log,
+        };
+        if self.dirty.take().is_none() {
             return;
         }
         if let Some(path) = &self.path {
@@ -390,7 +399,7 @@ impl App {
                 cards: self.cards,
                 translucent: self.translucent,
                 motion: self.motion,
-                span: self.log.span,
+                span: live.span,
             };
             let temp = path.with_extension(format!("{}.tmp", std::process::id()));
             if let Ok(data) = serde_json::to_vec_pretty(&prefs) {

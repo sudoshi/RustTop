@@ -48,11 +48,16 @@ pub(super) struct Pair {
     pub rows: Vec<(Key, f64, f64)>,
     matched: usize,
     missing: usize,
+    only_b_leader: Option<(Key, f64)>,
 }
 
 impl Pair {
-    fn new(history: &History, first: u64, second: u64) -> Self {
-        let sample = |at| history.data[history.data.partition_point(|s| s.ms < at)].clone();
+    fn new(history: &History, first: u64, second: u64) -> Option<Self> {
+        let sample = |at| {
+            let i = history.data.partition_point(|s| s.ms < at);
+            history.data.get(i).filter(|s| s.ms == at).cloned()
+        };
+        let (a, b) = (sample(first)?, sample(second)?);
         let lo = first.min(second);
         let hi = first.max(second);
         let mut previous = lo;
@@ -62,16 +67,17 @@ impl Pair {
             flagged
         });
         let mut result = Self {
-            a: sample(first),
-            b: sample(second),
+            a,
+            b,
             gap,
             metric: 0,
             rows: vec![],
             matched: 0,
             missing: 0,
+            only_b_leader: None,
         };
         result.rank(0);
-        result
+        Some(result)
     }
 
     pub fn rank(&mut self, metric: usize) {
@@ -79,9 +85,17 @@ impl Pair {
         self.rows.clear();
         self.matched = 0;
         self.missing = 0;
+        self.only_b_leader = None;
         for task in &self.b.tasks {
             let key = task.key;
             if self.a.find(key).is_none() {
+                if key.1 != 0 {
+                    if let Some(v) = value(&self.b, key, metric) {
+                        if self.only_b_leader.is_none_or(|(_, best)| v > best) {
+                            self.only_b_leader = Some((key, v));
+                        }
+                    }
+                }
                 continue;
             }
             self.matched += 1;
@@ -107,6 +121,25 @@ impl Pair {
         }
     }
 
+    fn unmatched(&self) -> Option<String> {
+        // An absent row can mean it was trimmed. Do not infer a launch or exit.
+        let a = self.a.tasks.len() - self.matched;
+        let b = self.b.tasks.len() - self.matched;
+        if a + b == 0 {
+            return None;
+        }
+        let mut text = format!("{a} only in A   ·   {b} only in B");
+        if let Some((key, v)) = self.only_b_leader {
+            let task = self.b.find(key)?;
+            text.push_str(&format!(
+                "   ·   B  {}  {}",
+                charts::short(&task.name, 13),
+                amount(v, self.metric, false)
+            ));
+        }
+        Some(text)
+    }
+
     fn caveat(&self) -> String {
         if self.a.ms == self.b.ms {
             return "Same reading. Mark A and choose a different time.".into();
@@ -122,7 +155,15 @@ impl Pair {
             notes.push(format!("{} unverified or missing", self.missing));
         }
         if notes.is_empty() {
-            format!("{} matching processes", self.matched)
+            let partial = if self.unmatched().is_some() {
+                "Partial  ·  "
+            } else {
+                ""
+            };
+            format!(
+                "{partial}{} matching processes",
+                self.matched - self.missing
+            )
         } else {
             format!("Partial  ·  {}", notes.join("  ·  "))
         }
@@ -136,6 +177,9 @@ fn metric_button(b: Rect, i: usize) -> Rect {
 
 impl App {
     pub(super) fn mark_time(&mut self) {
+        if self.log.data.is_empty() {
+            return;
+        }
         self.anchor = Some(self.held());
         self.recorder = true;
         self.suppress_hover = true;
@@ -148,8 +192,9 @@ impl App {
             .anchor
             .filter(|ms| *ms >= self.log.first())
             .unwrap_or_else(|| self.log.step(at, false));
-        let pair = Pair::new(&self.log, a, at);
-        self.show_tool(tools::Tool::Compare(Box::new(pair)));
+        if let Some(pair) = Pair::new(&self.log, a, at) {
+            self.show_tool(tools::Tool::Compare(Box::new(pair)));
+        }
     }
 
     pub(super) fn pair_metric(&self, q: Point) -> Option<usize> {
@@ -186,11 +231,17 @@ impl App {
             button(f, metric_button(b, i), name, pair.metric == i);
         }
         let warning = pair.caveat();
+        let offset = if let Some(unmatched) = pair.unmatched() {
+            label(f, x, y + 186., unmatched, 11.5, WH);
+            167.
+        } else {
+            177.
+        };
         label(
             f,
             x,
-            y + 177.,
-            charts::short(&warning, 63),
+            y + offset,
+            charts::short(&warning, 67),
             12.5,
             if warning.starts_with("Partial") {
                 OR
@@ -251,6 +302,53 @@ mod tests {
     use crate::dashboard::live::Process;
 
     #[test]
+    fn lists_exclusive_rows_and_ranks_only_measured_verified_newcomers() {
+        let mut h = History::new(500);
+        assert!(Pair::new(&h, 0, 500).is_none());
+        let task = |key, name: &str, cpu| Process {
+            key,
+            name: name.into(),
+            cpu,
+            memory: 123,
+            io: None,
+            net: None,
+            status: sysinfo::ProcessStatus::Run,
+        };
+        let sample = |ms, tasks| {
+            Arc::new(Sample {
+                ms,
+                threads: vec![20.; 2],
+                tasks,
+                ..Default::default()
+            })
+        };
+        h.push(
+            sample(0, vec![task((1, 1), "A", 5.), task((3, 1), "Same", 20.)]),
+            None,
+        );
+        h.push(
+            sample(
+                500,
+                vec![
+                    task((1, 2), "Compiler", 120.),
+                    task((2, 0), "Unverified", 150.),
+                    task((3, 1), "Same", 20.),
+                ],
+            ),
+            None,
+        );
+        assert!(Pair::new(&h, 0, 600).is_none());
+        let mut pair = Pair::new(&h, 0, 500).unwrap();
+        assert!(pair.rows.is_empty() && pair.caveat().starts_with("Partial"));
+        let note = pair.unmatched().unwrap();
+        assert!(note.contains("1 only in A") && note.contains("2 only in B"));
+        assert!(note.contains("Compiler  60.0%") && !note.contains("Unverified"));
+        pair.rank(2);
+        assert!(pair.only_b_leader.is_none());
+        assert_eq!(pair.missing, 1);
+    }
+
+    #[test]
     fn respects_identity_missing_rates_and_direction() {
         let mut h = History::new(500);
         for ms in [500, 3000] {
@@ -276,7 +374,7 @@ mod tests {
                 None,
             );
         }
-        let mut pair = Pair::new(&h, 3000, 500);
+        let mut pair = Pair::new(&h, 3000, 500).unwrap();
         assert_eq!(pair.rows.len(), 2);
         assert_eq!(pair.rows[0], ((1, 1), 12.5, 2.5));
         assert!(pair.caveat().contains("Sampling gap") && pair.caveat().contains("Trimmed"));

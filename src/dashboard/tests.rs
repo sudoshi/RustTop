@@ -612,6 +612,34 @@ mod spikes {
     }
 
     #[test]
+    fn early_compare_is_safe_and_replay_never_persists_archive_duration() {
+        let mut a = app();
+        let _ = a.update(Msg::Key(keyboard::Key::Character("d".into())));
+        a.mark_time();
+        a.compare_time();
+        assert!(a.anchor.is_none() && a.tool.is_none());
+        let dir = tempfile::tempdir().unwrap();
+        a.path = Some(dir.path().join("prefs.json"));
+        a.log.span = history::WINDOWS[2];
+        a.split = MAX_SPLIT;
+        a.dirty = Some(Instant::now());
+        let mut h = History::new(500);
+        h.push(spike(0, false), None);
+        let fixture = archive::Recording::capture(&h);
+        let path = dir.path().join("recording.rusttop");
+        a.enter_archive(&path, fixture.clone(), false);
+        a.save();
+        let saved = Preferences::read(a.path.as_ref());
+        assert_eq!((saved.span, saved.split), (history::WINDOWS[2], MAX_SPLIT));
+        let mut offline = app();
+        offline.path = Some(dir.path().join("offline.json"));
+        offline.enter_archive(&path, fixture, true);
+        offline.dirty = Some(Instant::now());
+        offline.save();
+        assert!(!offline.path.as_ref().unwrap().exists());
+    }
+
+    #[test]
     fn comparison_uses_selected_samples_and_expires_with_the_window() {
         let key = |s: &'static str| Msg::Key(keyboard::Key::Character(s.into()));
         let mut a = app();

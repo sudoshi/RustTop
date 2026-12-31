@@ -296,7 +296,11 @@ impl App {
                 matches!(self.tool, Some(tools::Tool::Library)),
             ),
             (mark_button(), "Mark A", self.anchor.is_some()),
-            (compare_button(), "Compare", false),
+            (
+                compare_button(),
+                "Compare",
+                matches!(self.tool, Some(tools::Tool::Compare(_))),
+            ),
         ] {
             button(f, r(b.x, b.y + y, b.width, b.height), caption, active);
         }
