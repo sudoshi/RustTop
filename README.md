@@ -117,13 +117,13 @@ Press **3** for GPU details, then **U** or **Next** to choose another adapter. T
 
 On Linux, start with `rust_top --containers` to enable cgroup lookup. Press **G** and then **H** to switch between apps and recognized containers. The switch appears when the sample has container data. **Enter** expands a group, even with one member. RustTop reads local cgroup membership for new process identities and checks again every five seconds. It recognizes Docker, Podman, containerd and CRI-O patterns, subject to namespace visibility and permissions. Unknown memberships are skipped. Only session numbers enter recordings. Paths and runtime IDs stay out of the file. No daemon connection is needed.
 
-To compare builds, use the same command, machine, polling interval and cache state before and after a change. Choose a new output file each time.
+To compare builds, use the same command, machine, polling interval and cache state before and after a change. Choose a new output file outside the project each time so build scripts do not treat it as changed input.
 
 ```sh
-rust_top --measure-build before.json -- cargo build --locked
+rust_top --measure-build ../before.json -- cargo build --locked
 # Apply the change and restore comparable build conditions.
-rust_top --measure-build after.json -- cargo build --locked
-rust_top --compare-builds before.json after.json
+rust_top --measure-build ../after.json -- cargo build --locked
+rust_top --compare-builds ../before.json ../after.json
 ```
 
 RustTop runs the program after `--` directly and returns its exit code when available. The program inherits the terminal. Reports contain elapsed time, machine characteristics, sampling coverage, aggregate CPU and memory, and exit status. Command arguments, environment variables and process names are excluded. The offline comparison prints JSON with **candidate minus baseline** differences and warns about failed builds, limited coverage or mismatched machines. Other activity affects whole-machine totals. Fast commands can finish between samples. Missing CPU measurements remain null. Use `--interval 250` before `--measure-build` for shorter tasks.

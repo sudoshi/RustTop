@@ -120,3 +120,17 @@ impl Query {
         result
     }
 }
+
+#[test]
+#[ignore = "requires the Windows process performance counter provider"]
+fn wildcard_query_finds_the_current_process() {
+    // Exercise the same English wildcard paths and formatted arrays as GPU
+    // and thermal counters, even on a VM without a graphics driver.
+    let mut query = Query::open(&[r"\Process(*)\ID Process"]).expect("process counter");
+    assert!(query.sample());
+    let rows = query.values(0);
+    assert!(rows
+        .iter()
+        .any(|(name, pid)| !name.is_empty() && *pid == f64::from(std::process::id())));
+    assert!(query.values(1).is_empty());
+}

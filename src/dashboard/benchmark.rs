@@ -115,12 +115,21 @@ fn spike_hour() {
 /// Wall time inside the real collector, including slower 5-second refreshes.
 /// No process names, device labels, paths or hardware identifiers are printed.
 #[test]
-#[ignore = "30 seconds of live sampling, run in release mode"]
+#[ignore = "15 seconds of live sampling per mode, run in release mode"]
 fn collector_cost() {
     let interval = Duration::from_millis(500);
-    for enabled in [false, true] {
+    for (enabled, groups) in [
+        (false, false),
+        (true, false),
+        #[cfg(target_os = "linux")]
+        (true, true),
+    ] {
         let cold = Instant::now();
         let mut collector = live::Collector::new(enabled);
+        #[cfg(target_os = "linux")]
+        if groups {
+            collector.set_containers(Some(containers::Registry::default()));
+        }
         let init_ms = cold.elapsed().as_millis();
         let origin = Instant::now();
         let mut deadline = origin + interval;
@@ -148,7 +157,7 @@ fn collector_cost() {
         }
         costs.sort_unstable();
         tasks.sort_unstable();
-        eprintln!("collector gpu={enabled} init_ms={init_ms} devices={devices} processes={} samples={} overruns={overruns} gaps={gaps} collect_us=[{},{},{}]",
+        eprintln!("collector gpu={enabled} containers={groups} init_ms={init_ms} devices={devices} processes={} samples={} overruns={overruns} gaps={gaps} collect_us=[{},{},{}]",
             tasks[14], costs.len(), costs[14], costs[28], costs[29]);
         if !enabled {
             assert_eq!(devices, 0);

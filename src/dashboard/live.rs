@@ -282,6 +282,11 @@ impl Collector {
         c.last = Instant::now();
         c
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn set_containers(&mut self, registry: Option<super::containers::Registry>) {
+        self.containers = registry.map(super::containers::Tracker::new);
+    }
+
     fn processes(&mut self) {
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
@@ -447,9 +452,7 @@ pub(super) fn stream(
     std::thread::spawn(move || {
         let mut c = Collector::new(gpu);
         #[cfg(target_os = "linux")]
-        {
-            c.containers = containers.map(super::containers::Tracker::new);
-        }
+        c.set_containers(containers);
         let mut deadline = Instant::now() + period.min(Duration::from_millis(500));
         while !tx.is_closed() {
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));

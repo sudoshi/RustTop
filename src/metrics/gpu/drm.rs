@@ -99,6 +99,7 @@ fn read_active_dpm_clock(path: &Path) -> Option<u64> {
 // Linux sysfs GPU discovery types and functions
 
 pub(super) struct SysfsGpuDiscovery {
+    pub priority: super::Priority,
     id: String,
     card_path: PathBuf,
     hwmon_path: Option<PathBuf>,
@@ -156,7 +157,15 @@ fn discover_sysfs_gpus_in(
         let hwmon_path = find_hwmon_path(&device_path);
 
         let id = sysfs_id(&card_path);
+        let priority = if expected_vendor == "0x1002" {
+            super::Priority::Amd(std::cmp::Reverse(
+                read_sysfs_u64(&device_path.join("mem_info_vram_total")).unwrap_or_default(),
+            ))
+        } else {
+            super::Priority::Intel
+        };
         devices.push(SysfsGpuDiscovery {
+            priority,
             id,
             card_path,
             hwmon_path,
@@ -217,6 +226,7 @@ mod tests {
         let hwmon = device.join("hwmon").join("hwmon0");
         fs::create_dir_all(&hwmon).expect("create fixture directories");
         fs::write(device.join("vendor"), "0x1002\n").expect("write vendor");
+        fs::write(device.join("mem_info_vram_total"), "8589934592").unwrap();
         fs::write(device.join("device"), "0x744c\n").expect("write device");
         fs::write(device.join("uevent"), "PCI_ID=1002:744C\n").expect("write uevent");
         fs::write(hwmon.join("temp1_input"), "42000\n").expect("write hwmon");
@@ -227,6 +237,10 @@ mod tests {
         assert_eq!(devices[0].card_path, drm.join("card0"));
         assert_eq!(devices[0].hwmon_path, Some(hwmon));
         assert_eq!(devices[0].name, "AMD GPU [1002:744C]");
+        assert_eq!(
+            devices[0].priority,
+            super::super::Priority::Amd(std::cmp::Reverse(8 << 30))
+        );
 
         let _ = fs::remove_dir_all(root);
     }
@@ -264,6 +278,7 @@ mod tests {
         assert_eq!(devices[0].card_path, drm.join("card1"));
         assert_eq!(devices[0].hwmon_path, Some(hwmon));
         assert_eq!(devices[0].name, "Intel GPU [8086:56A0]");
+        assert_eq!(devices[0].priority, super::super::Priority::Intel);
 
         let _ = fs::remove_dir_all(root);
     }

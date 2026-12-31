@@ -166,7 +166,10 @@ fn measure(path: &Path, command: &[OsString], interval_ms: u64) -> io::Result<i3
             "Build report already exists. Choose a new filename.",
         ));
     }
-    let mut output = tempfile::NamedTempFile::new_in(dest.parent().ok_or_else(invalid)?)?;
+    // Check writability, then close the probe before starting the child.
+    // An interrupted build must not leave a pending report on disk.
+    let directory = dest.parent().ok_or_else(invalid)?;
+    tempfile::NamedTempFile::new_in(directory)?.close()?;
     let mut sys = System::new();
     sys.refresh_memory();
     sys.refresh_cpu_usage();
@@ -224,6 +227,7 @@ fn measure(path: &Path, command: &[OsString], interval_ms: u64) -> io::Result<i3
         mean_cpu_percent: cpu.average(),
         peak_cpu_percent: cpu.peak,
     };
+    let mut output = tempfile::NamedTempFile::new_in(directory)?;
     serde_json::to_writer_pretty(&mut output, &report)?;
     writeln!(output)?;
     output.as_file().sync_all()?;

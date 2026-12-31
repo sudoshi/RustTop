@@ -89,9 +89,9 @@ mod linux {
             }
         }
 
-        fn read(&self, pid: u32) -> Option<u16> {
+        fn read(&self, root: &std::path::Path, pid: u32) -> Option<u16> {
             let mut text = String::new();
-            std::fs::File::open(format!("/proc/{pid}/cgroup"))
+            std::fs::File::open(root.join(format!("{pid}/cgroup")))
                 .ok()?
                 .take(MAX_BYTES as u64 + 1)
                 .read_to_string(&mut text)
@@ -100,6 +100,10 @@ mod linux {
         }
 
         pub fn update(&mut self, tasks: &mut [Process], now: Instant) {
+            self.update_from(std::path::Path::new("/proc"), tasks, now)
+        }
+
+        fn update_from(&mut self, root: &std::path::Path, tasks: &mut [Process], now: Instant) {
             if self
                 .last
                 .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(5))
@@ -110,17 +114,59 @@ mod linux {
             let mut next = HashMap::with_capacity(tasks.len());
             for task in tasks {
                 if task.key.0 == 0 || task.key.1 == 0 {
+                    task.container = None;
                     continue;
                 }
                 task.container = self
                     .cached
                     .get(&task.key)
                     .copied()
-                    .unwrap_or_else(|| self.read(task.key.0));
+                    .unwrap_or_else(|| self.read(root, task.key.0));
                 next.insert(task.key, task.container);
             }
             self.cached = next;
         }
+    }
+
+    #[test]
+    fn membership_expires_and_replay_cannot_reassign_an_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let proc = dir.path();
+        std::fs::create_dir(proc.join("63")).unwrap();
+        let path = proc.join("63/cgroup");
+        let registry = Registry::default();
+        let mut tracker = Tracker::new(registry.clone());
+        let mut rows = [Process {
+            key: (63, 100),
+            parent: None,
+            name: "Test".into(),
+            cpu: 2.,
+            memory: 0,
+            status: sysinfo::ProcessStatus::Run,
+            io: None,
+            net: None,
+            container: None,
+        }];
+        let start = Instant::now();
+        let a = "cd".repeat(32);
+        let b = "a1".repeat(32);
+        std::fs::write(&path, format!("0::/docker/{a}")).unwrap();
+        tracker.update_from(proc, &mut rows, start);
+        assert_eq!(rows[0].container, Some(1));
+        let saved = serde_json::to_string(&rows).unwrap();
+        assert!(!saved.contains(&a) && !saved.contains("docker"));
+        std::fs::write(&path, format!("0::/docker/{b}")).unwrap();
+        tracker.update_from(proc, &mut rows, start + Duration::from_secs(1));
+        assert_eq!(rows[0].container, Some(1));
+        rows[0].key.1 += 1;
+        tracker.update_from(proc, &mut rows, start + Duration::from_secs(2));
+        assert_eq!(rows[0].container, Some(2));
+        let mut resumed = Tracker::new(registry);
+        resumed.update_from(proc, &mut rows, start + Duration::from_secs(3));
+        assert_eq!(rows[0].container, Some(2));
+        std::fs::remove_file(&path).unwrap();
+        resumed.update_from(proc, &mut rows, start + Duration::from_secs(8));
+        assert_eq!(rows[0].container, None);
     }
 }
 #[cfg(target_os = "linux")]

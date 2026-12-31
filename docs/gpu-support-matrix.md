@@ -2,6 +2,8 @@
 
 Press **3** to open GPU details and **U** or **Next** to cycle adapters. Each card has its own load and temperature history. Jumping to a GPU event selects the first adapter that crossed the threshold at that moment. The event label counts other simultaneous crossings. A recording preserves the selected ID and the readings for each card. Old recordings without IDs retain their single GPU.
 
+On Linux, RustTop initially prefers AMD, then NVIDIA, then Intel. On Windows it prefers NVIDIA through NVML, followed by DXGI adapters. Among AMD cards on Linux and among DXGI adapters on Windows, larger reported dedicated memory comes first. Ties use the device ID.
+
 RustTop discovers up to 32 adapters when collection starts. Restart collection to discover newly attached hardware. IDs separate identical models within a session. They can change after a driver reload, reboot or hardware change. The display uses a dash for unavailable counters, leaves gaps in charts and keeps measured zero distinct. Use `--no-gpu` to bypass GPU discovery and polling.
 
 | Platform | Discovery and identity | Measurements when exposed |
@@ -17,7 +19,7 @@ Windows firmware can expose ACPI thermal zones. The dashboard labels these readi
 
 ## Collector measurements
 
-Run this test on an otherwise quiet machine. It measures time spent collecting a full dashboard sample, including the slower five-second refreshes. It excludes the wait between samples, the recorder and rendering.
+Run this test on an otherwise quiet machine. It measures time spent collecting a full dashboard sample, including the slower five-second refreshes. It excludes the wait between samples, the recorder and rendering. Linux includes a third pass with container discovery enabled.
 
 ```sh
 cargo test --locked --release dashboard::benchmark::collector_cost -- --ignored --nocapture --test-threads=1

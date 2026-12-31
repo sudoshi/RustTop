@@ -46,6 +46,31 @@ fn percent(v: f32) -> Option<f32> {
     (0. ..=100.).contains(&v).then_some(v)
 }
 
+// Discovery order controls the first gauge. Prefer telemetry coverage
+// and capacity, then use the stable device ID to break ties.
+#[cfg(any(not(target_os = "macos"), test))]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Priority {
+    #[cfg(any(target_os = "linux", test))]
+    Amd(std::cmp::Reverse<u64>),
+    Nvidia,
+    #[cfg(any(windows, test))]
+    Dxgi(std::cmp::Reverse<u64>),
+    #[cfg(any(target_os = "linux", test))]
+    Intel,
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn order_adapters<T>(found: &mut Vec<(Gpu, T)>, priority: impl Fn(&T) -> Priority) {
+    found.sort_by(|a, b| {
+        priority(&a.1)
+            .cmp(&priority(&b.1))
+            .then_with(|| a.0.id.cmp(&b.0.id))
+    });
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|(g, _)| seen.insert(g.id.clone()));
+}
+
 #[cfg(not(target_os = "macos"))]
 enum Source {
     #[cfg(target_os = "linux")]
@@ -143,8 +168,13 @@ impl GpuMetrics {
             {
                 result.counters = win::discover(&mut found);
             }
-            found.sort_by(|a, b| a.0.id.cmp(&b.0.id));
-            found.dedup_by(|a, b| a.0.id == b.0.id);
+            order_adapters(&mut found, |source| match source {
+                #[cfg(target_os = "linux")]
+                Source::Drm(card) => card.priority,
+                Source::Nvidia { .. } => Priority::Nvidia,
+                #[cfg(windows)]
+                Source::Windows { capacity, .. } => Priority::Dxgi(std::cmp::Reverse(*capacity)),
+            });
             (result.devices, result.sources) = found.into_iter().take(MAX_DEVICES).unzip();
         }
         result
@@ -177,10 +207,10 @@ impl GpuMetrics {
                         if let Some(nvml) = &self.nvml {
                             // A replacement on the same bus must not inherit a removed
                             // accelerator's readings.
-                            let dev = match uuid {
+                            let dev = match uuid.as_deref() {
                                 Some(id) => nvml.device_by_uuid(id).ok(),
                                 None => bus
-                                    .as_ref()
+                                    .as_deref()
                                     .and_then(|id| nvml.device_by_pci_bus_id(id).ok()),
                             };
                             if let Some(dev) = dev {
@@ -214,6 +244,52 @@ impl GpuMetrics {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn default_gpu_prefers_telemetry_and_capacity_before_id() {
+    use std::cmp::Reverse;
+    let adapter = |id: &str, priority| {
+        (
+            Gpu {
+                id: id.into(),
+                name: "Twin".into(),
+                ..Default::default()
+            },
+            priority,
+        )
+    };
+    let mut linux = vec![
+        adapter("pci:00:02.0", Priority::Intel),
+        adapter("pci:01:00.0", Priority::Amd(Reverse(512 << 20))),
+        adapter("pci:03:00.0", Priority::Amd(Reverse(8 << 30))),
+        adapter("pci:02:00.0", Priority::Amd(Reverse(8 << 30))),
+        adapter("pci:03:00.0", Priority::Intel),
+    ];
+    let mut windows = vec![
+        adapter("dxgi:01", Priority::Dxgi(Reverse(0))),
+        adapter("dxgi:02", Priority::Dxgi(Reverse(4 << 30))),
+        adapter("pci:09:00.0", Priority::Nvidia),
+    ];
+    for (adapters, expected) in [
+        (
+            &mut linux,
+            vec!["pci:02:00.0", "pci:03:00.0", "pci:01:00.0", "pci:00:02.0"],
+        ),
+        (&mut windows, vec!["pci:09:00.0", "dxgi:02", "dxgi:01"]),
+    ] {
+        for _ in 0..2 {
+            order_adapters(adapters, |p| *p);
+            assert_eq!(
+                adapters
+                    .iter()
+                    .map(|(g, _)| g.id.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            adapters.reverse();
         }
     }
 }
