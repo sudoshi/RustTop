@@ -6,6 +6,7 @@ use crate::desktop::{Action, Notice, Tray};
 #[derive(Default)]
 pub(super) struct Companion {
     pub tray: Option<Tray>,
+    wayland: bool,
     pub tray_failed: bool,
     pub delivery_failed: bool,
     pub snooze: Option<Instant>,
@@ -14,6 +15,18 @@ pub(super) struct Companion {
 }
 
 impl Companion {
+    pub fn new() -> Self {
+        // Match winit's backend choice before the event loop consumes WAYLAND_SOCKET.
+        // A Wayland client can minimize but cannot restore or focus its own window.
+        Self {
+            wayland: cfg!(target_os = "linux")
+                && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+                    .iter()
+                    .any(|key| std::env::var(key).is_ok_and(|value| !value.is_empty())),
+            ..Self::default()
+        }
+    }
+
     pub fn cancel(&mut self) {
         self.generation = Arc::new(());
     }
@@ -93,7 +106,7 @@ impl App {
         }
         // Called from update, on the event thread after the window exists.
         if self.companion.tray.is_none() {
-            match Tray::open() {
+            match Tray::open(!self.companion.wayland) {
                 Ok(tray) => self.companion.tray = Some(tray),
                 Err(e) => {
                     eprintln!("RustTop tray unavailable: {e}");
@@ -120,7 +133,9 @@ impl App {
     }
 
     pub(super) fn tray_action(&mut self, action: Action) -> Task<Msg> {
-        if self.companion.tray.is_none() {
+        if self.companion.tray.is_none()
+            || (self.companion.wayland && matches!(action, Action::Show | Action::Minimize))
+        {
             return Task::none();
         }
         self.ending.stage = end::Stage::Idle;

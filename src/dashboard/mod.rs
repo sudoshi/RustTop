@@ -393,7 +393,7 @@ impl App {
             path,
             dirty: None,
             options: prefs.options,
-            companion: Default::default(),
+            companion: companion::Companion::new(),
             save_failed: false,
             // Prefilter the large artwork for a crisp two-scale toolbar icon.
             icon: {

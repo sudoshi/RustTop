@@ -37,7 +37,7 @@ pub struct Tray {
     snooze_state: Option<bool>,
 }
 impl Tray {
-    pub fn open() -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn open(window_controls: bool) -> Result<Self, Box<dyn std::error::Error>> {
         // Discard any commands left from a previous tray.
         while MenuEvent::receiver().try_recv().is_ok() {}
         let line = MenuItem::new("RustTop", false, None);
@@ -50,7 +50,11 @@ impl Tray {
             None,
         );
         let quit = MenuItem::with_id("rusttop-quit", "Quit RustTop", true, None);
-        let menu = Menu::with_items(&[&line, &show, &minimize, &snooze, &quit])?;
+        let menu = Menu::with_items(&[&line])?;
+        if window_controls {
+            menu.append_items(&[&show, &minimize])?;
+        }
+        menu.append_items(&[&snooze, &quit])?;
         let pixels = image::load_from_memory(include_bytes!("../assets/icons/rust_top_32.png"))?
             .into_rgba8();
         let icon = Icon::from_rgba(pixels.into_raw(), 32, 32)?;
