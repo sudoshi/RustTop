@@ -811,6 +811,17 @@ mod inspector_flow {
             ],
         );
         assert_eq!(families::ranked(&malformed, 0, true, None).len(), 2);
+        let mut shell = process(100, 1, None, 18.);
+        shell.name = "Hyprland".into();
+        let desktop = reading(
+            10,
+            vec![
+                shell,
+                process(101, 2, Some((100, 1)), 5.),
+                process(102, 2, Some((100, 1)), 7.),
+            ],
+        );
+        assert_eq!(families::ranked(&desktop, 0, true, None).len(), 3);
         let system = reading(
             10,
             vec![process(1, 1, None, 3.), process(11, 1, Some((1, 1)), 4.)],
@@ -868,6 +879,12 @@ mod inspector_flow {
         assert_eq!((w.first.ms, w.last.ms), (500, 1000));
         let pinned = watch::Track::at(&a.log, w.key(), a.held(), Some(w), None).unwrap();
         assert_eq!(pinned.last.cpu, 10.);
+        assert!(!pinned.partial);
+        let prior = reading(250, vec![process(11, 1, None, 12.)]);
+        assert_eq!(pinned.state(&prior), "Before watch");
+        let mut returning = pinned.clone();
+        returning.update(&family(1_001_000));
+        assert!(returning.partial);
         key(&mut a, "w");
         named(&mut a, Named::Enter);
         key(&mut a, "k");

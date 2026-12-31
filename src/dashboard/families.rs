@@ -24,6 +24,13 @@ fn boundary(p: &Process) -> bool {
             "loginwindow",
             "gnome-shell",
             "plasmashell",
+            "sway",
+            "hyprland",
+            "i3",
+            "xfce4-panel",
+            "cinnamon",
+            "mate-panel",
+            "lxqt-panel",
         ]
         .iter()
         .any(|name| p.name.eq_ignore_ascii_case(name))

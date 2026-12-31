@@ -125,7 +125,8 @@ impl Track {
             start.unwrap_or_else(|| Self::from(recent, p))
         };
         if track.last.ms < log.first() {
-            track.partial = true;
+            // Only a later observation can put this gap between the endpoints.
+            track.missing = true;
         }
         if track.last.ms < at {
             for s in log.range(at, at - track.last.ms) {
@@ -140,14 +141,14 @@ impl Track {
             "Unverified identity"
         } else if s.find(self.key()).is_some() {
             "Observed"
+        } else if s.ms < self.first.ms {
+            "Before watch"
         } else if s
             .tasks
             .iter()
-            .any(|p| p.key.0 == self.key().0 && p.key.1 != 0)
+            .any(|p| p.key.0 == self.key().0 && p.key.1 > self.key().1)
         {
             "PID reused"
-        } else if s.ms < self.first.ms {
-            "Before watch"
         } else if s.archived {
             "Not retained"
         } else {
