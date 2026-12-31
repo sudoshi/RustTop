@@ -93,6 +93,14 @@ impl App {
         }
         f.with_save(|f| {
             f.translate(iced::Vector::new(self.extra(), 0.));
+            if !self.edit {
+                button(
+                    f,
+                    tools::help_button(),
+                    "?",
+                    matches!(self.tool, Some(tools::Tool::Help)),
+                );
+            }
             button(f, history_button(), "Recorder", self.recorder);
             button(
                 f,

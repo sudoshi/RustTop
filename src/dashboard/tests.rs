@@ -457,6 +457,74 @@ mod spikes {
     }
 
     #[test]
+    fn reports_freeze_the_preview_and_only_save_on_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.path = Some(dir.path().join("test.dashboard.json"));
+        let key = |s: &'static str| Msg::Key(keyboard::Key::Character(s.into()));
+        for ms in (0..=3500).step_by(500) {
+            let _ = a.update(Msg::Reading(spike(ms, ms >= 1000)));
+        }
+        let _ = a.update(key("["));
+        let _ = a.update(key("["));
+        let button = tools::export_button(a.processes());
+        let _ = a.update(Msg::Down(button.center()));
+        let _ = a.update(Msg::Down(button.center()));
+        assert!(matches!(a.tool, Some(tools::Tool::Report(_))));
+        assert!(!dir.path().join("reports").exists());
+        let _ = a.update(key("k"));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        let _ = a.update(Msg::Reading(spike(1_000_000, false)));
+        assert!(a.drawer().is_none());
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Enter)));
+        let reports = dir.path().join("reports");
+        let path = reports.read_dir().unwrap().next().unwrap().unwrap().path();
+        let data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(data["marker_ms"], 3000);
+        assert_eq!(data["processes"][0]["delta"], 38.);
+        assert!(data["processes"][0]["name"].is_null());
+        let _ = a.update(key("n"));
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Enter)));
+        assert_eq!(reports.read_dir().unwrap().count(), 2);
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
+        assert!(a.tool.is_none());
+    }
+
+    #[test]
+    fn help_takes_precedence_over_drawer_and_never_captures_the_filter() {
+        let mut a = app();
+        for ms in (0..=3500).step_by(500) {
+            let _ = a.update(Msg::Reading(spike(ms, ms >= 1000)));
+        }
+        let key = |s: &'static str| Msg::Key(keyboard::Key::Character(s.into()));
+        let _ = a.update(key("["));
+        let help = tools::keypress(
+            keyboard::Key::Character("/".into()),
+            keyboard::Modifiers::SHIFT,
+        )
+        .unwrap();
+        let _ = a.update(help);
+        assert!(matches!(a.tool, Some(tools::Tool::Help)));
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
+        assert!(a.tool.is_none() && a.drawer().is_some());
+        let _ = a.update(key("x"));
+        assert!(matches!(a.tool, Some(tools::Tool::Report(_))));
+        let _ = a.update(key("m"));
+        assert!(a.tool.is_none() && a.mini);
+        let _ = a.update(key("?"));
+        assert!(a.tool.is_none());
+        let _ = a.update(key("m"));
+        let _ = a.update(key("/"));
+        let _ = a.update(key("?"));
+        assert_eq!(a.filter.as_deref(), Some("?"));
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
+        let _ = a.update(key("?"));
+        let _ = a.update(key("e"));
+        assert!(a.edit && a.tool.is_none());
+    }
+
+    #[test]
     fn keyboard_and_click_reach_both_markers_and_block_actions_in_history() {
         let mut a = app();
         for ms in (0..=3500).step_by(500) {

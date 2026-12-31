@@ -66,7 +66,8 @@ impl App {
     /// The bar must be on screen before a key press or click can act on it.
     pub(super) fn end_target(&self) -> Option<Key> {
         self.selected.filter(|_| {
-            !self.mini
+            self.tool.is_none()
+                && !self.mini
                 && !self.edit
                 && self.detail.is_none()
                 && self.hold.is_none()

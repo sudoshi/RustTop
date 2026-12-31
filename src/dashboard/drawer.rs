@@ -15,7 +15,7 @@ const ROWS_TOP: f32 = 200.;
 const ROW_STRIDE: f32 = 44.;
 const FOOTER_H: f32 = 34.;
 
-fn close_rect(b: Rect) -> Rect {
+pub(super) fn close_rect(b: Rect) -> Rect {
     r(b.x + b.width - 96., b.y + HEADER_Y, 80., 30.)
 }
 
@@ -204,15 +204,37 @@ impl App {
             Stroke::default().with_width(1.).with_color(c(accent, 0.45)),
         );
         center(f, pill.center_x(), pill.center_y(), badge, 11.5, accent);
-        title(f, pill.x + pill.width + 12., header_cy, "What changed?");
+        let preview = match &self.tool {
+            Some(tools::Tool::Report(preview)) => Some(preview),
+            _ => None,
+        };
+        title(
+            f,
+            pill.x + pill.width + 12.,
+            header_cy,
+            if preview.is_some() {
+                "Report preview"
+            } else {
+                "What changed?"
+            },
+        );
 
-        let fired_time = if self.log.data.is_empty() {
+        let fired_time = if let Some(preview) = preview {
+            preview.time.clone()
+        } else if self.log.data.is_empty() {
             "—".to_string()
         } else {
             self.log.get(e.fired_ms).time.clone()
         };
         let close = close_rect(b);
-        end(f, close.x - 14., header_cy, fired_time, 12.5, MUT);
+        let edge = if preview.is_some() {
+            close.x
+        } else {
+            let export = tools::export_button(b);
+            button(f, export, "X   Export", false);
+            export.x
+        };
+        end(f, edge - 14., header_cy, fired_time, 12.5, MUT);
 
         let close_hovered = hover.is_some_and(|q| close.contains(q));
         f.fill(
@@ -459,6 +481,11 @@ impl App {
                     c(delta_col, if is_selected { 1. } else { 0.8 }),
                 );
             }
+        }
+
+        if let Some(preview) = preview {
+            self.report_footer(f, preview);
+            return;
         }
 
         // Accessible keyboard hint footer.

@@ -62,7 +62,7 @@ After 1.0, evaluate read-only remote monitoring and a mobile companion, longer-t
 | Claude | Alert policy design and compatibility review during planning | Codex implemented the alert rules and parity tests in this iteration. |
 | Agy | Contextual event view, keyboard navigation, accessibility and interaction tests | Develop against fixtures, then verify the integrated view at small and large sizes. |
 
-The 0.5.0 implementation is local. [Recorder measurements](docs/recorder-performance.md) compare it with the previous dashboard. Event report export and keyboard help remain scheduled for 0.5.x.
+The 0.5.0 implementation is local. [Recorder measurements](docs/recorder-performance.md) compare it with the previous dashboard. The 0.5.1 checkpoint adds event report preview, explicit JSON export, name redaction and keyboard help.
 
 ## How we will verify the first release
 

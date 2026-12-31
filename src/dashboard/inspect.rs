@@ -211,11 +211,15 @@ impl App {
     pub(super) fn snapshot(&self, q: Option<Point>) -> View {
         let mut at = self.held();
         let mut end = self.hold.map(|v| v.1.max(at)).unwrap_or(at);
-        let mut focus = self.selected;
+        let mut focus = self.selected.filter(|_| self.tool.is_none());
         let mut probing = self.hold.is_some();
-        if let Some(q) =
-            q.filter(|_| !self.mini && !self.edit && !self.suppress_hover && self.drag.is_none())
-        {
+        if let Some(q) = q.filter(|_| {
+            self.tool.is_none()
+                && !self.mini
+                && !self.edit
+                && !self.suppress_hover
+                && self.drag.is_none()
+        }) {
             if self.recorder && self.strip().contains(q) {
                 at = self.log.get(self.strip_time(q)).ms;
                 end = (at + 20_000).min(self.log.last());

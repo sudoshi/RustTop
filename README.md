@@ -38,6 +38,7 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 
 | Control | Action |
 |---|---|
+| `?` or `F1` | Open keyboard help. `Esc` closes the current view. |
 | `M` or `--mini` | Switch to Mini. Press `M` again to restore the full window size. |
 | `F` | Float the dashboard above other windows or pin Mini. |
 | `E` | Rearrange panels and gauges by dragging them. Drag the divider to resize the CPU column. |
@@ -51,6 +52,7 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 | `←` and `→` | Step through recorded samples. |
 | `[` and `]` | Jump between events. CPU and RAM markers open **What changed?** |
 | `↑` and `↓` | Select a process in the event drawer. Press `Esc` to close the drawer and keep the timeline position. |
+| `X` | Preview an event report from the CPU or RAM drawer. |
 | `L` | Return to live readings. |
 
 The recorder keeps samples in memory for the current session. It starts with a 15 minute window and keeps the full process list for 90 seconds. Older samples keep up to 64 processes, prioritizing the selected process and the busiest ones. Layout, window size, recorder duration, transparency and motion settings are saved beside the configuration file in `config.dashboard.json`.
@@ -66,6 +68,12 @@ Press **R** and hover over a CPU or RAM marker for a preview. Click the marker t
 CPU and RAM markers appear once per episode after two seconds at or above the configured threshold. Sustained alerts appear in the toolbar after `[alerts].min_duration_seconds` (10 by default). Setting `enabled = false` disables sustained alerts and keeps the bookmarks. Pausing or losing sampling continuity resets the timers. Desktop notifications remain inactive.
 
 **Migration from 0.4.1.** The CPU marker and glow now use the same threshold as CPU alerts. The default moves from 85% to 90%. To restore the earlier marker threshold, set `cpu_percent = 85.0` in the existing `[alerts]` section. This also changes CPU alerts. The RAM default remains 90%.
+
+### Event reports in 0.5.1
+
+Open **What changed?** and choose **Export** or press **X**. Preview holds that event even when the recorder rolls forward. **N** toggles process names, hidden by default for every report. PIDs and process start times remain in the report. Review them before sharing. No command lines or environment variables are collected for the report.
+
+Press **Enter** or choose **Save JSON** to write a new file in `reports/` beside the configuration file. The saved filename appears in the drawer. Press **C** to copy the full path. **Esc** dismisses the preview. Reports use the `rusttop.event` format and schema version 1. They contain the marker time, effective threshold, baseline, metric and units, measured changes, and process churn. A null baseline means that no earlier comparison was available.
 
 ## Current Release
 

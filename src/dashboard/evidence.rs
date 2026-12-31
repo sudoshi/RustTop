@@ -5,7 +5,7 @@ use super::{
 };
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Change {
     pub key: Key,
     pub name: Arc<str>,
@@ -14,7 +14,7 @@ pub(super) struct Change {
     pub delta: f64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Evidence {
     pub kind: usize,
     pub onset_ms: u64,

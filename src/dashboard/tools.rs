@@ -1,0 +1,258 @@
+//! Contextual panels replace the process table and own input until dismissed.
+use super::*;
+use iced::keyboard::{key::Named, Key as K};
+
+pub(super) enum Tool {
+    Help,
+    Report(report::Preview),
+}
+
+pub(super) fn help_button() -> Rect {
+    r(524., 15., 36., 34.)
+}
+
+pub(super) fn export_button(b: Rect) -> Rect {
+    r(b.x + b.width - 208., b.y + 14., 104., 30.)
+}
+
+fn names_button(b: Rect) -> Rect {
+    r(b.x + 18., b.y + b.height - 43., 168., 30.)
+}
+fn save_button(b: Rect) -> Rect {
+    r(b.x + b.width - 156., b.y + b.height - 43., 138., 30.)
+}
+
+pub(super) fn keypress(k: K, m: keyboard::Modifiers) -> Option<Msg> {
+    if m.command() || m.alt() {
+        return None;
+    }
+    if m.shift() && k.as_ref() == K::Character("/") {
+        Some(Msg::Key(K::Character("?".into())))
+    } else {
+        Some(Msg::Key(k))
+    }
+}
+
+impl App {
+    pub(super) fn data_dir(&self, subdir: &str) -> PathBuf {
+        self.path
+            .clone()
+            .unwrap_or_else(crate::config::default_config_path)
+            .with_file_name(subdir)
+    }
+
+    pub(super) fn show_tool(&mut self, tool: Tool) {
+        self.ending.stage = end::Stage::Idle;
+        self.preview_history = false;
+        self.suppress_hover = true;
+        self.drag = None;
+        self.filter = None;
+        self.tool = Some(tool);
+    }
+
+    pub(super) fn preview_report(&mut self) {
+        if let Some(e) = self.drawer() {
+            let preview = report::Preview::new(e, self.log.get(e.fired_ms).time.clone());
+            self.show_tool(Tool::Report(preview));
+        }
+    }
+
+    pub(super) fn tool_input(&mut self, msg: &Msg) -> Option<Task<Msg>> {
+        let key = match msg {
+            Msg::Key(k) => Some(k.as_ref()),
+            _ => None,
+        };
+        let click = |b: Rect| matches!(msg, Msg::Down(q) if b.contains(*q));
+        let b = self.processes();
+        let help = matches!(key, Some(K::Named(Named::F1) | K::Character("?")))
+            && self.filter.is_none()
+            || click(r(help_button().x + self.extra(), 15., 36., 34.));
+        if help && !self.edit && !self.mini {
+            if matches!(self.tool, Some(Tool::Help)) {
+                self.tool = None;
+            } else if self.tool.is_none() {
+                self.show_tool(Tool::Help);
+            }
+            return Some(Task::none());
+        }
+        if self.tool.is_none() {
+            if self.drawer().is_some()
+                && (key == Some(K::Character("x")) || click(export_button(b)))
+            {
+                self.preview_report();
+                return Some(Task::none());
+            }
+            return None;
+        }
+        if !matches!(
+            msg,
+            Msg::Key(_) | Msg::Down(_) | Msg::Up(_) | Msg::Wheel(_, _) | Msg::Move(_)
+        ) {
+            return None;
+        }
+        if key == Some(K::Named(Named::Escape)) || click(drawer::close_rect(b)) {
+            self.tool = None;
+            return Some(Task::none());
+        }
+        if matches!(key, Some(K::Character("m" | "e" | "l")))
+            || matches!(msg,Msg::Down(pos) if pos.y < 60. && pos.x - self.extra() > 1074.)
+        {
+            self.tool = None;
+            return None;
+        }
+        let dir = self.data_dir("reports");
+        if let Some(Tool::Report(preview)) = &mut self.tool {
+            if key == Some(K::Character("n")) || click(names_button(b)) {
+                preview.toggle_names();
+            } else if key == Some(K::Named(Named::Enter)) || click(save_button(b)) {
+                if let Some(Ok(path)) = &preview.saved {
+                    if click(save_button(b)) {
+                        return Some(iced::clipboard::write(path.display().to_string()));
+                    }
+                } else {
+                    preview.save(&dir);
+                }
+            } else if key == Some(K::Character("c")) {
+                if let Some(Ok(path)) = &preview.saved {
+                    return Some(iced::clipboard::write(path.display().to_string()));
+                }
+            }
+        }
+        Some(Task::none())
+    }
+
+    pub(super) fn tool_pointer(&self, q: Point) -> bool {
+        let b = self.processes();
+        drawer::close_rect(b).contains(q)
+            || (matches!(self.tool, Some(Tool::Report(_)))
+                && (names_button(b).contains(q) || save_button(b).contains(q)))
+    }
+
+    pub(super) fn draw_tool(&self, f: &mut Frame, tool: &Tool) {
+        match tool {
+            Tool::Help => self.draw_help(f),
+            Tool::Report(preview) => self.draw_drawer(f, &preview.visible(), None),
+        }
+    }
+
+    pub(super) fn report_footer(&self, f: &mut Frame, preview: &report::Preview) {
+        let b = self.processes();
+        let y = b.y + b.height - 58.;
+        let (message, color) = match &preview.saved {
+            Some(Ok(path)) => (
+                format!(
+                    "Saved  ·  {}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                GN,
+            ),
+            Some(Err(err)) => (format!("Save failed  ·  {err}"), OR),
+            None => (
+                format!("JSON v1  ·  {}", self.data_dir("reports").display()),
+                MUT,
+            ),
+        };
+        label(
+            f,
+            b.x + 18.,
+            y,
+            charts::short(&message, ((b.width - 42.) / 8.) as usize),
+            12.,
+            color,
+        );
+        button(
+            f,
+            names_button(b),
+            if preview.show_names {
+                "Names visible   ·   N"
+            } else {
+                "Names hidden   ·   N"
+            },
+            preview.show_names,
+        );
+        let saved = matches!(preview.saved, Some(Ok(_)));
+        center(f, b.center_x() + 13., y + 30., "PIDs included", 12., MUT);
+        button(
+            f,
+            save_button(b),
+            if saved {
+                "C   Copy path"
+            } else {
+                "Enter   Save JSON"
+            },
+            true,
+        );
+    }
+
+    fn draw_help(&self, f: &mut Frame) {
+        let b = self.processes();
+        title(f, b.x + 18., b.y + 29., "Keyboard shortcuts");
+        button(f, drawer::close_rect(b), "Close", false);
+        let groups: [(&str, &[(&str, &str)]); 2] = [
+            (
+                "DASHBOARD",
+                &[
+                    ("M", "Mini or full window"),
+                    ("P", "Pin Mini"),
+                    ("F", "Float window"),
+                    ("E", "Arrange panels"),
+                    ("T", "Transparency"),
+                    ("A", "Gauge motion"),
+                    ("1 – 4", "Metric details"),
+                    ("/", "Find name or PID"),
+                    ("K / Del", "Request end"),
+                    ("Enter", "Confirm end"),
+                ],
+            ),
+            (
+                "FLIGHT RECORDER",
+                &[
+                    ("R", "Toggle recorder"),
+                    ("Space", "Pause or resume"),
+                    ("←  →", "Step one sample"),
+                    ("[   ]", "Previous / next event"),
+                    ("↑  ↓", "Select a change"),
+                    ("X", "Preview report"),
+                    ("N", "Toggle report names"),
+                    ("Enter", "Save in preview"),
+                    ("C", "Copy saved path"),
+                    ("L", "Latest readings"),
+                ],
+            ),
+        ];
+        for (i, (heading, items)) in groups.into_iter().enumerate() {
+            let x = b.x + 18. + (b.width - 16.) / 2. * i as f32;
+            label(f, x, b.y + 72., heading, 12., if i == 0 { CY } else { PU });
+            for (j, (key, action)) in items.iter().enumerate() {
+                let y = b.y + 106. + j as f32 * 34.;
+                f.fill(&shape(r(x, y - 12., 66., 24.), 5.), c(0x30343a, 1.));
+                center(f, x + 33., y, key, 12., WH);
+                label(f, x + 78., y, action, 13., WH);
+            }
+        }
+        line(
+            f,
+            p(b.x + 18., b.y + 439.),
+            p(b.x + b.width - 18., b.y + 439.),
+            WH,
+            0.13,
+            1.,
+        );
+        label(
+            f,
+            b.x + 18.,
+            b.y + 464.,
+            "Esc   Dismiss current view",
+            13.,
+            MUT,
+        );
+        end(
+            f,
+            b.x + b.width - 18.,
+            b.y + 464.,
+            "?   /   F1   Help",
+            13.,
+            MUT,
+        );
+    }
+}

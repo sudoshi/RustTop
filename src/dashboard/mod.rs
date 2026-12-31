@@ -26,8 +26,10 @@ mod history;
 mod inspect;
 mod live;
 mod overview;
+mod report;
 #[cfg(test)]
 mod tests;
+mod tools;
 use history::History;
 use inspect::*;
 const W: f32 = 1320.;
@@ -287,6 +289,7 @@ struct App {
     desc: bool,
     selected: Option<Key>,
     ending: end::Ending,
+    tool: Option<tools::Tool>,
     filter: Option<String>,
     icon: Handle,
     interval: Duration,
@@ -336,6 +339,7 @@ impl App {
             desc: true,
             selected: None,
             ending: end::Ending::new(),
+            tool: None,
             filter: None,
             interval: runtime.refresh_interval,
             received: Instant::now(),
@@ -660,7 +664,7 @@ impl App {
             } else {
                 Subscription::none()
             },
-            keyboard::on_key_press(|k, _| Some(Msg::Key(k))),
+            keyboard::on_key_press(tools::keypress),
         ])
     }
     fn view(&self) -> Element<'_, Msg> {
@@ -679,6 +683,9 @@ impl App {
         if self.log.data.is_empty() && !matches!(msg, Msg::Reading(_) | Msg::Resize(_) | Msg::Check)
         {
             return Task::none();
+        }
+        if let Some(task) = self.tool_input(&msg) {
+            return task;
         }
         match msg {
             Msg::Check => {
@@ -775,6 +782,7 @@ impl App {
                 });
             }
             Msg::Toggle => {
+                self.tool = None;
                 let restore_border = self.floating;
                 self.floating = false;
                 self.mini = !self.mini;
@@ -830,6 +838,7 @@ impl App {
                 self.ending.stage = end::Stage::Idle;
             }
             Msg::Arrange => {
+                self.tool = None;
                 self.detail = None;
                 self.edit = !self.edit;
                 self.marker = None;
@@ -948,7 +957,6 @@ impl App {
             }
             Msg::Leave => {
                 self.preview_history = false;
-                self.drag = None;
             }
             Msg::Move(q) => {
                 self.suppress_hover = false;
@@ -1102,9 +1110,7 @@ impl canvas::Program<Msg> for App {
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 Some(Msg::Up(q))
             }
-            canvas::Event::Mouse(mouse::Event::CursorLeft)
-                if self.preview_history || self.drag.is_some() =>
-            {
+            canvas::Event::Mouse(mouse::Event::CursorLeft) if self.preview_history => {
                 Some(Msg::Leave)
             }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. })
@@ -1138,6 +1144,16 @@ impl canvas::Program<Msg> for App {
                 I::default()
             };
         }
+        if !self.edit && tools::help_button().contains(p(q.x - self.extra(), q.y)) {
+            return I::Pointer;
+        }
+        if self.tool.is_some() {
+            return if self.tool_pointer(q) {
+                I::Pointer
+            } else {
+                I::default()
+            };
+        }
         if self.drag == Some(Drag::Rail) || self.hit(q) == Some(Drag::Rail) {
             return I::ResizingHorizontally;
         }
@@ -1148,7 +1164,9 @@ impl canvas::Program<Msg> for App {
             return I::Grab;
         }
         if let Some(e) = self.drawer().filter(|_| self.processes().contains(q)) {
-            return if self.drawer_hit(q, e).is_some() {
+            return if self.drawer_hit(q, e).is_some()
+                || tools::export_button(self.processes()).contains(q)
+            {
                 I::Pointer
             } else {
                 I::default()
@@ -1269,7 +1287,9 @@ impl canvas::Program<Msg> for App {
             self.top(&mut f, v);
             self.draw_gauges(&mut f, v);
             self.tiles(&mut f, v);
-            if let Some(e) = self.drawer() {
+            if let Some(tool) = &self.tool {
+                self.draw_tool(&mut f, tool);
+            } else if let Some(e) = self.drawer() {
                 self.draw_drawer(&mut f, e, hover);
             } else if let Some(i) = self.detail {
                 self.details(&mut f, v, i)

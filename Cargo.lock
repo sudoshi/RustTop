@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "rust_top"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "clap",
@@ -3156,6 +3156,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+ "tempfile",
  "tokio",
  "toml",
  "winresource",
