@@ -61,7 +61,13 @@ fn average(samples: &[(&Sample, u64)], end: &Sample) -> (f32, Vec<Option<f64>>) 
     }
     let values = sums
         .into_iter()
-        .map(|(sum, ms)| (ms == total && ms > 0).then(|| sum / ms as f64))
+        .map(|(sum, ms)| {
+            if ms == total && ms > 0 {
+                Some(sum / ms as f64)
+            } else {
+                None
+            }
+        })
         .collect();
     ((system / total as f64) as f32, values)
 }
