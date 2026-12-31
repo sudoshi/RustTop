@@ -31,7 +31,7 @@ RustTop is a desktop system monitor for Linux, macOS, and Windows. It pairs a GP
 
 RustTop opens the live dashboard at 1,623 × 860 points on first launch, excluding the title bar. It remembers later resizes. CPU threads are on the left, CPU, RAM and GPU gauges sit above network activity in the middle, and processes, thermals and storage are on the right. Resize the window to scale text and charts together. Extra vertical space adds process rows. The gaps between panels are 20% transparent by default.
 
-This checkout targets **1.1.0**. Press **F3** to [monitor several machines on your LAN](#local-network). See the [version checkpoints](ROADMAP.md), [platform guide](docs/platform-support.md) and [1.1 checks](docs/1.1-verification.md). The [published installers](#current-release) are for an earlier release.
+[Download RustTop 1.1.0](#current-release) and press **F3** to [monitor several machines on your LAN](#local-network). See the [version checkpoints](ROADMAP.md), [platform guide](docs/platform-support.md) and [1.1 checks](docs/1.1-verification.md).
 
 To investigate a spike, press `R` to show the recorder, then `[` to visit the latest event. A CPU or memory spike opens **What changed?** with the largest measured increases. **X** previews a shareable report. **L** takes you back to live readings.
 
@@ -171,17 +171,15 @@ RustTop runs the program after `--` directly and returns its exit code when avai
 
 ## Current Release
 
-The latest published release at the time of the 1.1 checks is [v0.4.1](https://github.com/sudoshi/RustTop/releases/tag/v0.4.1). It predates LAN monitoring. [Build this checkout](#building-from-source) to try 1.1.0. The installer checks use disposable copies. There is no public 1.1 download yet.
+[RustTop 1.1.0](https://github.com/sudoshi/RustTop/releases/tag/v1.1.0) includes the dashboard and the optional background agent in one installer. Install it on each computer you want to monitor. Sharing is off by default. See the [pairing guide](docs/lan.md) to connect your first machine.
 
 The dashboard keeps the 0.4.1 layout and colors by default. Existing configuration files still load. Settings for the retired Classic interface are ignored.
 
-Choose a package for your platform on the [GitHub Releases page](https://github.com/sudoshi/RustTop/releases).
-
-| Platform | Installer |
+| Platform | Download |
 |---|---|
-| Debian or Ubuntu x86_64 with glibc 2.39 or later | `.deb` |
-| macOS on Intel or Apple Silicon | Signed and notarized `.dmg` |
-| Windows x64 | `.msi` |
+| Debian or Ubuntu x86_64 with glibc 2.39 or later | [Debian package (.deb)](https://github.com/sudoshi/RustTop/releases/download/v1.1.0/rust-top_1.1.0-1_amd64.deb) |
+| macOS on Intel or Apple Silicon | [Signed and notarized universal disk image (.dmg)](https://github.com/sudoshi/RustTop/releases/download/v1.1.0/RustTop-1.1.0-macos.dmg) |
+| Windows x64 | [Windows installer (.msi)](https://github.com/sudoshi/RustTop/releases/download/v1.1.0/RustTop-1.1.0-windows-x64.msi) |
 
 ## Features
 
@@ -200,14 +198,14 @@ Choose a package for your platform on the [GitHub Releases page](https://github.
 
 ## Installation
 
-Download the installer for your system from [GitHub Releases](https://github.com/sudoshi/RustTop/releases). Check the SHA-256 hash against the release notes before installing.
+Download the [installer for your system](#current-release). Check the SHA-256 hash against the [release notes](https://github.com/sudoshi/RustTop/releases/tag/v1.1.0) before installing.
 
 ### Debian and Ubuntu
 
 From the directory containing the downloaded package, run the following commands. You can also launch RustTop from your desktop application menu.
 
 ```bash
-sudo apt install ./rust-top_0.4.1-1_amd64.deb
+sudo apt install ./rust-top_1.1.0-1_amd64.deb
 rust_top
 ```
 
@@ -217,7 +215,7 @@ Open the DMG, drag `RustTop.app` into Applications and eject the disk image. The
 
 ### Windows
 
-Open the x64 MSI and approve installation to Program Files. Launch RustTop from the Start menu. You can remove it in **Settings → Apps → Installed apps**. The 0.4.1 Windows installer is unsigned.
+Open the x64 MSI and approve installation to Program Files. Launch RustTop from the Start menu. You can remove it in **Settings → Apps → Installed apps**. The 1.1.0 Windows installer is unsigned. The optional [Windows service](docs/lan.md#windows-service) starts only after an administrator enables it.
 
 ### From Source
 

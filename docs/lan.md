@@ -2,7 +2,7 @@
 
 RustTop 1.1 includes both the viewer and the background agent in the same application. Install RustTop on each computer. Only computers you choose to share need to run the agent.
 
-[1.1 is a development build](../README.md#current-release). Until the installers are published, [build the checkout](../README.md#building-from-source). The earlier 0.4.1 installer has no LAN controls. The [platform guide](platform-support.md) lists package types and application paths.
+[Download the 1.1.0 installer](../README.md#current-release) for each computer or [build from source](../README.md#building-from-source). Upgrade older installations first. The [platform guide](platform-support.md) lists package types and application paths.
 
 ## Set up a computer to monitor
 

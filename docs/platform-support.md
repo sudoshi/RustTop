@@ -6,11 +6,11 @@ RustTop runs as a desktop monitor, a command-line tool or an optional [LAN agent
 
 | Platform | Package | Launch | Remove |
 | --- | --- | --- | --- |
-| Debian or Ubuntu on x86-64 with glibc 2.39 or later | For a local 1.1 build, run `sudo apt install ./rust-top_1.1.0-1_amd64.deb` | Desktop menu or `rust_top` | `sudo apt remove rust-top` |
+| Debian or Ubuntu on x86-64 with glibc 2.39 or later | Run `sudo apt install ./rust-top_1.1.0-1_amd64.deb` in the download folder | Desktop menu or `rust_top` | `sudo apt remove rust-top` |
 | macOS on Intel or Apple Silicon | Open the universal `.dmg`, drag RustTop into Applications and eject the image | Open RustTop in Applications | Quit RustTop and move the application to Trash |
 | Windows x64 | Open the `.msi` and approve installation into Program Files | Start menu or `%ProgramFiles%\RustTop\rust_top.exe` | Settings → Apps → Installed apps → RustTop |
 
-Select the package for the desired version on [GitHub Releases](https://github.com/sudoshi/RustTop/releases). For an unpublished version, [build that checkout](../README.md#building-from-source). The 1.1 checks use an ad hoc Mac image for testing. The distribution image requires a Developer ID signature and notarization. Windows installer checks cover an unsigned MSI.
+Choose the [1.1.0 installer](../README.md#current-release) for your platform. The [release notes](https://github.com/sudoshi/RustTop/releases/tag/v1.1.0) include SHA-256 checksums. The universal Mac image is signed with Developer ID and notarized. The Windows MSI is unsigned.
 
 If you enabled sharing, [stop the agent before upgrading or removing the application](lan.md#upgrade-or-remove-rusttop). Disable per-account startup before uninstalling. The MSI installs its separate Windows service stopped. After a major upgrade, re-enable that service explicitly if needed.
 

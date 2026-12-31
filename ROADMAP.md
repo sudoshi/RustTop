@@ -1,6 +1,6 @@
 # RustTop roadmap
 
-**Development through 1.1.0 · December 31, 2026** · [Capabilities](README.md) · [Verification](docs/1.1-verification.md) · [Long-term ideas](docs/plans/RUSTTOP-V2.0-PLAN.md)
+**[RustTop 1.1.0](https://github.com/sudoshi/RustTop/releases/tag/v1.1.0)** · [Capabilities](README.md) · [Verification](docs/1.1-verification.md) · [Long-term ideas](docs/plans/RUSTTOP-V2.0-PLAN.md)
 
 When a machine slows down, which processes changed most? RustTop keeps the live dashboard easy to scan and puts the evidence in the flight recorder. From 0.5 to 1.0 the work moved from explaining a spike to saving the session, following individual processes and verifying a desktop release across three operating systems.
 
@@ -27,7 +27,7 @@ Read the [performance results](docs/recorder-performance.md) and [platform matri
 
 The same binary provides an optional background agent. Enable sharing on each computer individually. Authorize viewers with one-time codes, revoke access independently and keep process control local. A separate, optional Windows service supports sharing before desktop sign-in.
 
-The [1.1 checks](docs/1.1-verification.md) cover pairing, isolation from local actions, reconnection, the 16-machine limit, private IPv4 discovery on a virtual link, sign-in settings and installer behavior. Physical LAN and end-user permission checks remain part of release preparation.
+The [1.1 checks](docs/1.1-verification.md) cover pairing, isolation from local actions, reconnection, the 16-machine limit, private IPv4 discovery on a virtual link, sign-in settings and installer behavior. Testing between physical computers and real desktop permission prompts remains open.
 
 ## Starting point before 0.5.0
 
