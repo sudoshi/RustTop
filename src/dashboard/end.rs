@@ -31,7 +31,7 @@ impl Ending {
     }
     fn send(&mut self, (pid, started): Key) -> Stage {
         // On Unix, 0 addresses a whole process group and 1 is the init process.
-        if pid <= 1 {
+        if pid <= 1 || started == 0 {
             return Stage::Failed;
         }
         let id = Pid::from_u32(pid);
@@ -40,12 +40,8 @@ impl Ending {
             true,
             ProcessRefreshKind::nothing().without_tasks(),
         );
-        // A PID can be reused after the sample was taken. Allow for clock rounding.
-        let Some(process) = self
-            .sys
-            .process(id)
-            .filter(|p| p.start_time().abs_diff(started) <= 1)
-        else {
+        // A PID can be reused after the sample was taken. Fail closed on any mismatch.
+        let Some(process) = self.sys.process(id).filter(|p| p.start_time() == started) else {
             return Stage::Gone;
         };
         let signal = if self.force {
@@ -69,8 +65,15 @@ impl App {
     }
     /// The bar must be on screen before a key press or click can act on it.
     pub(super) fn end_target(&self) -> Option<Key> {
-        self.selected
-            .filter(|_| !self.mini && !self.edit && self.detail.is_none())
+        self.selected.filter(|_| {
+            !self.mini
+                && !self.edit
+                && self.detail.is_none()
+                && self.hold.is_none()
+                && !self.preview_history
+                && !self.paused
+                && !self.stale()
+        })
     }
     fn running(&self, key: Key) -> bool {
         self.ending.stage != Stage::Gone

@@ -201,7 +201,12 @@ fn collect_snapshot(
     runtime: &RuntimeOptions,
 ) -> SystemSnapshot {
     metrics.refresh();
-    let alerts = alert_engine.evaluate(metrics, &runtime.alerts, Instant::now());
+    let alerts = alert_engine.evaluate(
+        metrics,
+        &runtime.alerts,
+        Instant::now(),
+        runtime.refresh_interval.as_millis() as u64,
+    );
     SystemSnapshot::from_metrics_with_alerts(metrics, alerts)
 }
 

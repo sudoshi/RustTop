@@ -161,7 +161,7 @@ impl RustTopConfig {
         })?;
         toml::from_str(&content).map_err(|source| ConfigError::Parse {
             path: path.to_path_buf(),
-            source,
+            source: Box::new(source),
         })
     }
 
@@ -307,7 +307,7 @@ pub enum ConfigError {
     },
     Parse {
         path: PathBuf,
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
     Serialize(toml::ser::Error),
 }

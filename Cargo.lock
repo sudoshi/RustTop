@@ -3144,11 +3144,12 @@ dependencies = [
 
 [[package]]
 name = "rust_top"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "clap",
  "iced",
+ "iced_tiny_skia",
  "iced_winit",
  "image",
  "nvml-wrapper",

@@ -101,7 +101,7 @@ pub struct ProcessSnapshot {
 impl SystemSnapshot {
     pub fn from_metrics(metrics: &SystemMetrics, alert_config: &AlertConfig) -> Self {
         let mut alert_engine = AlertEngine::new();
-        let alerts = alert_engine.evaluate(metrics, alert_config, Instant::now());
+        let alerts = alert_engine.evaluate(metrics, alert_config, Instant::now(), 0);
         Self::from_metrics_with_alerts(metrics, alerts)
     }
 

@@ -1,4 +1,6 @@
+#[cfg(any(test, not(target_os = "macos")))]
 use std::fs;
+#[cfg(any(test, not(target_os = "macos")))]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
@@ -9,6 +11,7 @@ use nvml_wrapper::Nvml;
 #[cfg(target_os = "macos")]
 const MACOS_GPU_UPDATE_INTERVAL: Duration = Duration::from_secs(2);
 
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug, Clone)]
 struct SysfsGpuDevice {
     card_path: PathBuf,
@@ -17,11 +20,12 @@ struct SysfsGpuDevice {
 
 #[derive(Debug, Clone)]
 enum GpuBackend {
+    #[cfg(not(target_os = "macos"))]
     Amd(SysfsGpuDevice),
+    #[cfg(not(target_os = "macos"))]
     Intel(SysfsGpuDevice),
-    Nvidia {
-        device_index: u32,
-    },
+    #[cfg(not(target_os = "macos"))]
+    Nvidia { device_index: u32 },
     #[cfg(target_os = "macos")]
     MacOs,
 }
@@ -35,12 +39,15 @@ pub struct GpuDeviceMetrics {
     pub vram_usage_percent: f32,
     pub temperature_edge: Option<f32>,
     pub temperature_junction: Option<f32>,
+    #[cfg(not(target_os = "macos"))]
     pub temperature_memory: Option<f32>,
     pub gpu_clock_mhz: Option<u64>,
     pub vram_clock_mhz: Option<u64>,
     pub power_watts: Option<f32>,
+    #[cfg(not(target_os = "macos"))]
     pub power_cap_watts: Option<f32>,
     pub fan_rpm: Option<u64>,
+    #[cfg(not(target_os = "macos"))]
     pub fan_max_rpm: Option<u64>,
     backend: GpuBackend,
 }
@@ -176,17 +183,14 @@ impl GpuMetrics {
                         dev.update_histories();
                     }
                 }
+                #[cfg(not(target_os = "macos"))]
                 GpuBackend::Amd(_) => dev.update_amd(),
+                #[cfg(not(target_os = "macos"))]
                 GpuBackend::Intel(_) => dev.update_intel(),
-                GpuBackend::Nvidia { device_index: _ } =>
-                {
-                    #[cfg(not(target_os = "macos"))]
+                #[cfg(not(target_os = "macos"))]
+                GpuBackend::Nvidia { device_index } => {
                     if let Some(ref nvml) = self.nvml {
-                        let idx = match &dev.backend {
-                            GpuBackend::Nvidia { device_index } => *device_index,
-                            _ => continue,
-                        };
-                        dev.update_nvidia(nvml, idx);
+                        dev.update_nvidia(nvml, *device_index);
                     }
                 }
             }
@@ -330,6 +334,7 @@ fn discover_macos_gpus() -> Vec<MacOsGpuDiscovery> {
 
 // ── GpuDeviceMetrics impls ────────────────────────────────────────────────────
 
+#[cfg(not(target_os = "macos"))]
 impl GpuDeviceMetrics {
     fn new_amd(discovery: SysfsGpuDiscovery) -> Self {
         Self {
@@ -472,7 +477,9 @@ impl GpuDeviceMetrics {
 
         self.update_histories();
     }
+}
 
+impl GpuDeviceMetrics {
     #[cfg(target_os = "macos")]
     fn new_macos(dev: MacOsGpuDiscovery) -> Self {
         Self {
@@ -483,13 +490,10 @@ impl GpuDeviceMetrics {
             vram_usage_percent: 0.0,
             temperature_edge: None,
             temperature_junction: None,
-            temperature_memory: None,
             gpu_clock_mhz: None,
             vram_clock_mhz: None,
             power_watts: None,
-            power_cap_watts: None,
             fan_rpm: None,
-            fan_max_rpm: None,
             backend: GpuBackend::MacOs,
         }
     }
@@ -607,19 +611,23 @@ impl GpuDeviceMetrics {
     fn update_histories(&mut self) {}
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn read_sysfs_string(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn read_sysfs_u64(path: &Path) -> Option<u64> {
     read_sysfs_string(path)?.parse().ok()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn read_sysfs_f32(path: &Path) -> Option<f32> {
     read_sysfs_string(path)?.parse().ok()
 }
 
 /// Parse pp_dpm_sclk/pp_dpm_mclk: find the line with '*' and extract MHz
+#[cfg(not(target_os = "macos"))]
 fn read_active_dpm_clock(path: &Path) -> Option<u64> {
     let content = fs::read_to_string(path).ok()?;
     for line in content.lines() {
@@ -636,28 +644,34 @@ fn read_active_dpm_clock(path: &Path) -> Option<u64> {
 
 // Linux sysfs GPU discovery types and functions
 
+#[cfg(any(test, not(target_os = "macos")))]
 struct SysfsGpuDiscovery {
     card_path: PathBuf,
     hwmon_path: Option<PathBuf>,
     name: String,
 }
 
+#[cfg(not(target_os = "macos"))]
 fn discover_amd_gpus() -> Vec<SysfsGpuDiscovery> {
     discover_amd_gpus_in(Path::new("/sys/class/drm"))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn discover_intel_gpus() -> Vec<SysfsGpuDiscovery> {
     discover_intel_gpus_in(Path::new("/sys/class/drm"))
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn discover_amd_gpus_in(drm_path: &Path) -> Vec<SysfsGpuDiscovery> {
     discover_sysfs_gpus_in(drm_path, "0x1002", "AMD")
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn discover_intel_gpus_in(drm_path: &Path) -> Vec<SysfsGpuDiscovery> {
     discover_sysfs_gpus_in(drm_path, "0x8086", "Intel")
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn discover_sysfs_gpus_in(
     drm_path: &Path,
     expected_vendor: &str,
@@ -707,6 +721,7 @@ fn discover_sysfs_gpus_in(
     devices
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn read_gpu_name(device_path: &Path, vendor_label: &str) -> Option<String> {
     let uevent = read_sysfs_string(&device_path.join("uevent"))?;
     for line in uevent.lines() {
@@ -720,6 +735,7 @@ fn read_gpu_name(device_path: &Path, vendor_label: &str) -> Option<String> {
     None
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn find_hwmon_path(device_path: &Path) -> Option<PathBuf> {
     let hwmon_dir = device_path.join("hwmon");
     if !hwmon_dir.exists() {

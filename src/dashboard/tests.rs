@@ -238,6 +238,8 @@ mod ending {
         let mut target = child("exec sleep 30");
         for (key, expected) in [
             ((target.id(), started(target.id()) - 60), Stage::Gone),
+            ((target.id(), started(target.id()) - 1), Stage::Gone),
+            ((target.id(), 0), Stage::Failed),
             ((0, 0), Stage::Failed),
             ((1, 0), Stage::Failed),
         ] {
@@ -249,5 +251,198 @@ mod ending {
         assert!(target.try_wait().unwrap().is_none());
         target.kill().unwrap();
         target.wait().unwrap();
+    }
+}
+
+mod spikes {
+    use super::*;
+    use iced::keyboard::key::Named;
+
+    fn task(pid: u32, cpu: f32, memory: u64) -> live::Process {
+        live::Process {
+            key: (pid, 1),
+            name: format!("Synthetic {pid}").into(),
+            cpu,
+            memory,
+            status: sysinfo::ProcessStatus::Run,
+            io: None,
+            net: None,
+        }
+    }
+
+    fn spike(ms: u64, high: bool) -> Arc<Sample> {
+        let mut s = sample(ms, if high { 96. } else { 24. });
+        s.threads = vec![s.cpu; 4];
+        s.gpu.busy = None;
+        s.tasks = vec![
+            task(10, if high { 160. } else { 8. }, 9000),
+            task(
+                11,
+                if high { 84. } else { 0. },
+                if high { 4000 } else { 1000 },
+            ),
+        ];
+        Arc::new(s)
+    }
+
+    #[test]
+    fn dashboard_uses_custom_thresholds_even_with_alerts_disabled() {
+        let cli = Cli::parse_from(["rust_top", "--no-gpu", "--reduce-motion"]);
+        let mut config = RustTopConfig::default();
+        config.alerts.enabled = false;
+        config.alerts.cpu_percent = 80.;
+        config.alerts.memory_percent = 98.;
+        config.alerts.min_duration_seconds = 0;
+        let runtime = RuntimeOptions::from_config_and_cli(config, &cli, None);
+        let mut a = App::new(&runtime, &cli);
+        for ms in (0..=3000).step_by(500) {
+            let mut s = sample(ms, 80.);
+            s.gpu.busy = None;
+            let _ = a.update(Msg::Reading(Arc::new(s)));
+        }
+        assert_eq!(a.log.active, [false, false]);
+        assert_eq!(a.log.events, [(2000, 0)]);
+        assert_eq!(a.log.evidence[&(2000, 0)].threshold, 80.);
+        assert!(a.log.high(3000, 0));
+        assert!(!a.log.high(3000, 1));
+        assert!(!a.motion);
+    }
+
+    #[test]
+    fn irregular_cpu_samples_are_weighted_by_elapsed_time() {
+        let mut h = History::new(500);
+        for (ms, cpu) in [
+            (0, 10.),
+            (250, 50.),
+            (1000, 90.),
+            (1500, 98.),
+            (2500, 94.),
+            (3000, 92.),
+        ] {
+            let mut s = sample(ms, cpu);
+            s.threads = vec![cpu; 2];
+            s.tasks = vec![task(77, cpu * 2., 0)];
+            h.push(Arc::new(s), None);
+        }
+        let e = &h.evidence[&(3000, 0)];
+        assert_eq!(e.baseline_ms, 1000);
+        assert_eq!(e.baseline, Some(40.));
+        assert_eq!(e.value, 95.);
+        assert_eq!(e.rows[0].delta, 55.);
+    }
+
+    #[test]
+    fn ranks_normalized_increases_and_tracks_sustained_alerts() {
+        for step in [250, 500, 1000] {
+            let mut h = History::new(step);
+            for ms in (0..=70_000).step_by(step as usize) {
+                h.push(spike(ms, ms >= 60_000), None);
+                assert_eq!(h.active, [ms >= 70_000; 2]);
+                assert_eq!(h.high(ms, 0), ms >= 62_000);
+            }
+            assert_eq!(h.events, [(62_000, 0), (62_000, 1)]);
+            let cpu = &h.evidence[&(62_000, 0)];
+            assert_eq!(cpu.baseline_ms, 60_000);
+            assert_eq!((cpu.baseline, cpu.value), (Some(24.), 96.));
+            assert_eq!((cpu.rows[0].delta, cpu.rows[1].delta), (38., 21.));
+            let ram = &h.evidence[&(62_000, 1)];
+            assert_eq!(ram.rows.len(), 1);
+            assert_eq!((ram.rows[0].key, ram.rows[0].delta), ((11, 1), 3000.));
+            h.push(spike(70_000 + step, false), None);
+            assert_eq!(h.cleared, Some(70_000 + step));
+            assert_eq!(h.active, [false; 2]);
+        }
+    }
+
+    #[test]
+    fn no_false_baseline_on_gaps_and_pause() {
+        let mut h = History::new(500);
+        h.push(spike(500, false), None);
+        for ms in (3000..=5000).step_by(500) {
+            h.push(spike(ms, true), None);
+        }
+        assert_eq!(h.evidence[&(5000, 0)].baseline, None);
+        h.interrupt();
+        for ms in (5500..=7500).step_by(500) {
+            h.push(spike(ms, true), None);
+        }
+        assert_eq!(h.evidence[&(7500, 1)].baseline, None);
+        assert!(!h.high(6000, 0));
+        h.push(spike(8000, false), None);
+        for ms in (8500..=10500).step_by(500) {
+            h.push(spike(ms, true), None);
+        }
+        assert_eq!(h.evidence[&(10500, 0)].baseline_ms, 3000);
+    }
+
+    #[test]
+    fn archive_retains_top_five_and_distinguishes_reused_pid() {
+        let mut h = History::new(500);
+        for ms in (0..=95_000).step_by(500) {
+            let high = (1000..=3000).contains(&ms);
+            let mut s = sample(ms, if high { 94. } else { 21. });
+            s.tasks = (1..=100)
+                .map(|id| task(id, id as f32, if high { 1000 - id as u64 } else { 0 }))
+                .collect();
+            if high {
+                s.tasks[0].key.1 = 2;
+            }
+            h.push(Arc::new(s), None);
+        }
+        assert!(h.get(3000).archived);
+        assert!(h.get(3000).find((2, 1)).is_none());
+        let e = &h.evidence[&(3000, 1)];
+        assert_eq!((e.started, e.exited), (1, 1));
+        assert_eq!(e.newcomer.as_ref().unwrap().1, 999.);
+        assert_eq!(e.rows.len(), 5);
+        assert_eq!(e.rows[0].key, (2, 1));
+        assert_eq!(e.rows[4].delta, 994.);
+        h.span = 60_000;
+        h.trim();
+        assert!(h.evidence.is_empty());
+        assert!(h.events.is_empty());
+    }
+
+    #[test]
+    fn keyboard_and_click_reach_both_markers_and_block_actions_in_history() {
+        let mut a = app();
+        for ms in (0..=3500).step_by(500) {
+            let _ = a.update(Msg::Reading(spike(ms, ms >= 1000)));
+        }
+        let key = |s: &'static str| Msg::Key(keyboard::Key::Character(s.into()));
+        let _ = a.update(key("["));
+        assert_eq!(a.drawer().unwrap().kind, 1);
+        let _ = a.update(key("["));
+        assert_eq!(a.drawer().unwrap().kind, 0);
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::ArrowDown)));
+        assert_eq!(a.selected, Some((10, 1)));
+        let _ = a.update(key("k"));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        let _ = a.update(key("]"));
+        assert_eq!(a.drawer().unwrap().kind, 1);
+        let _ = a.update(Msg::Key(keyboard::Key::Named(Named::Escape)));
+        assert!(a.drawer().is_none());
+        assert!(a.end_target().is_none());
+        let _ = a.update(key("l"));
+        assert_eq!(a.end_target(), a.selected);
+        let b = a.strip();
+        let q = p(b.x + b.width * 3000. / 3500., b.center_y());
+        assert_eq!(a.snapshot(Some(q)).at, 3500); // Live suppresses the stationary pointer.
+        let _ = a.update(Msg::Move(q));
+        assert_eq!(a.snapshot(Some(q)).at, 3000);
+        let _ = a.update(key("k"));
+        assert_eq!(a.ending.stage, end::Stage::Idle);
+        assert!(a.drawer().is_none());
+        for i in 0..2 {
+            let _ = a.update(Msg::Down(q));
+            let _ = a.update(Msg::Up(Some(q)));
+            assert_eq!(a.drawer().unwrap().kind, i);
+        }
+        let _ = a.update(Msg::Toggle);
+        assert!(a.drawer().is_none());
+        let _ = a.update(Msg::Toggle);
+        let _ = a.update(key("l"));
+        let _ = a.update(Msg::Pause);
+        assert!(a.end_target().is_none());
     }
 }

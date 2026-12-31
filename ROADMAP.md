@@ -1,4 +1,88 @@
-# Roadmap: v0.1.1 → v0.2.0
+# RustTop roadmap
+
+**Proposed on December 31, 2026** · [Current capabilities](README.md) · [Long-term technical backlog](docs/plans/RUSTTOP-V2.0-PLAN.md)
+
+The next release should answer one question well. **When the machine slowed down, which processes changed most?** Keep the live dashboard easy to scan. Put the explanation one click away in the flight recorder.
+
+This is the proposed delivery order. The older v2 plan remains a source of ideas, and the original v0.2 checklist is archived below. Version numbers express sequencing and carry no release dates.
+
+## Starting point before 0.5.0
+
+- The 0.4.1 dashboard already has Mini, movable panels, process tracking and an in-memory recorder covering 5, 15 or 60 minutes. The CLI can export snapshots and incident bundles. Those files do not restore a dashboard session.
+- The [recorder](src/dashboard/history.rs) detects short events independently of the [alert engine](src/alerts.rs). The [API](src/api.rs) tracks sustained alerts across samples. A one-shot export has no prior observations.
+- Full process rows survive for 90 seconds. Older samples can shrink to 64 rows, favoring selection and CPU activity. A memory spike can lose its most useful evidence.
+- The End Process change is on `feat/end-process` at `ec7d822` in the reviewed checkout. Work on 0.5.0 is isolated on `feat/spike-detective` based on this commit. The earlier pull request remains separate.
+
+## 0.5.0 · Explain CPU and memory spikes
+
+**User experience.** Hover over a marker for a short preview. Click it or use `[` and `]` for a **What changed?** view in the existing detail area. Show the time, metric, threshold, baseline, observed value and up to five processes with the largest increases. Use words and signed values alongside color. Keep the rest of the timeline visible and leave the default layout unchanged.
+
+> **Illustrative CPU event at 14:32:07**
+>
+> System CPU rose from 24% to 96%. The preceding baseline covers 60 seconds.
+>
+> The largest changes were Xcode (+38 percentage points) and Simulator (+21 points).
+
+A row can highlight its process across recorded charts. Require an explicit return to live data and a matching process identity before enabling process actions. Hide the drawer and help in Mini and Edit. Let `Esc` dismiss the current layer in order, starting with any pending process confirmation, then filter, help, drawer and timeline hold. Keep `L` as the direct route back to live readings.
+
+These are observed changes. Processes can overlap, share memory or disappear between samples. Avoid claiming a root cause or forcing changes to add up to the system total.
+
+### One rule for each metric
+
+Use one evaluation path for CPU and RAM with adapters for dashboard `Sample` and API/export `SystemMetrics`. Reuse the current sampler. Evaluate only incoming readings, using elapsed time per condition. Clear state on recovery, missing data or a sampling gap. Pausing recording breaks continuity. Scrubbing never re-evaluates old readings.
+
+- **Bookmark** once after two continuous seconds at or above the configured threshold. Match the gauge glow to the same rule. CPU moves from 85% to the configured default of 90%. RAM stays at 90%. Document that setting `cpu_percent = 85.0` under `[alerts]` restores the previous marker threshold and also changes the CPU alert threshold.
+- **Alert** once the configured duration elapses (default 10 seconds). Show active and cleared states. If a shorter duration fires first, associate the later bookmark with the same episode. Disabling alerts leaves bookmarks available. Desktop notifications stay off in this release.
+- Keep the existing GPU load, thermal and upload markers. Defer new process rankings for those metrics until reliable counters exist. [Per-process network collection](src/dashboard/live.rs) currently depends on macOS, and GPU load is device-wide.
+
+### Capture evidence while it is available
+
+1. At the bookmark, compare the first two seconds of the episode with up to 60 continuous seconds immediately before onset. Use elapsed-time averages for CPU and the change in resident bytes from the last pre-event reading for RAM. Show the actual window and units. Label short baselines and show “Insufficient history” when no comparison is possible.
+2. Match PID **and** start time. Normalize CPU by logical thread count. Rank measured increases only. Report starts and exits separately, including the busiest new process and its observed usage when available. Never treat a missing reading as zero.
+3. Store a bounded summary with the bookmark before compaction. Include metric, onset and marker times, effective threshold, baseline and event readings, coverage and up to five rows with process key, name, before, after and delta. Expire it with the bookmark. This preserves a large increase even if the process never reaches the top 64 by total usage.
+
+## Delivery order after 0.5.0
+
+| Target | Deliverable | Condition for moving on |
+| --- | --- | --- |
+| 0.5.x | **Export an event report** from the drawer with inline save status. Add `?` for keyboard help. | A user can preview and explicitly save the selected evidence with a versioned format, optional process-name redaction and no command lines or environment. Check the saved report against the displayed event. |
+| 0.6 | **Save and reopen a recording** with its timeline, event evidence and gaps. Add comparison between selected times. | Round-trip a fixture, reject corrupt or unsupported archives gracefully and verify that replay cannot notify or control live processes. For arbitrary comparisons, retain a bounded mix of CPU, memory and I/O leaders plus the selected process. Label incomplete comparisons. |
+| 0.7 | **Process inspector and app grouping.** Expand helpers, follow a watchlist and compare readings after a process ends. | Verify parent identity, restarts, missing counters and shared-memory caveats. Keep actions scoped to a single confirmed live process. Add disk and network rankings only where measured. |
+| 0.8 | **Everyday desktop use.** Preferences, saved layouts, accessible palettes, opt-in notifications with snooze, menu bar or tray and compact laptop battery status. | Verify one notification per episode, graceful fallback without tray or battery, and predictable window restore and quit on each OS. |
+| 0.9 | **Hardware and developer workflows.** Multi-GPU selection, Apple Silicon and Windows sensor coverage, then repeatable build comparisons and optional container grouping. | Distinguish identical devices with stable IDs, surface unavailable data honestly and measure collection cost. |
+| 1.0 | **Stable cross-platform release.** Accessibility, performance, installer verification and platform documentation. | Publish measured overhead, support matrix and verified installation results on Linux, macOS and Windows. |
+
+After 1.0, evaluate read-only remote monitoring and a mobile companion, longer-term growth and baseline analysis, and optional Spaghetti interactions. Keep remote access opt-in and treat memory growth as a trend requiring investigation.
+
+## Implementation responsibilities
+
+| Owner | Scope | Handoff |
+| --- | --- | --- |
+| Codex, lead | Shared CPU and RAM policy, recorder history, evidence calculation, dashboard wiring and integration checks | Supply synthetic fixtures and a read-only view model first. Own shared entry points and final review. |
+| Claude | Alert policy design and compatibility review during planning | Codex implemented the alert rules and parity tests in this iteration. |
+| Agy | Contextual event view, keyboard navigation, accessibility and interaction tests | Develop against fixtures, then verify the integrated view at small and large sizes. |
+
+The 0.5.0 implementation is local. [Recorder measurements](docs/recorder-performance.md) compare it with the previous dashboard. Event report export and keyboard help remain scheduled for 0.5.x.
+
+## How we will verify the first release
+
+| Scenario | Pass condition |
+| --- | --- |
+| Synthetic CPU and RAM spikes | A known CPU increase ranks by percentage points of whole-machine capacity. A large idle app does not outrank a fast-growing app on RAM change. Simultaneous events remain individually accessible. |
+| Timing | At 250, 500 and 1,000 ms polling, the same input produces one marker per episode. Test a custom threshold, disabled alerts, alert durations below two seconds, a pause, a sampling gap and recovery. Never infer activity between widely spaced samples without disclosing resolution. |
+| History | With more than 64 processes, a short-lived contributor remains visible after 90 seconds, even if its row is gone. PID reuse produces distinct identities. Short or missing baselines are labeled. Shortening the window drops expired evidence. |
+| Interaction | Mouse and keyboard reach the same detail view. Check long names, resize, reduced motion, Mini, paused and live states. Replaying an event never triggers an alert or sends a process signal. |
+| Compatibility | Run shared fixtures through both data sources. Preserve API and export JSON shapes, existing configuration files and recorder navigation. Test on Linux, macOS and Windows with missing sensors and GPU collection disabled. |
+| Overhead | Compare idle and event-heavy runs against the previous version on the same machine with 1,000 simulated processes and a full 60-minute window. Record memory growth, dropped samples and UI latency. Verify bounded storage and no full-history scan on repaint. |
+
+Before release, run `cargo fmt --check`, `cargo clippy --all-targets --all-features --locked -- -D warnings`, `cargo test --locked` and a release build. Record platform smoke results and document any gaps. Keep the existing DEB, notarized DMG and MSI distribution channels.
+
+---
+
+<details>
+<summary>Historical roadmap for v0.1.1 through v0.2.0</summary>
+
+The checklist below reflects the original plan. See the current milestones above for release decisions.
 
 ## Theme
 
@@ -72,3 +156,5 @@ v0.2.0 ships when:
 4. Published to crates.io and AUR
 5. README screenshot reflects current UI
 6. No panics on any tested Linux distribution
+
+</details>

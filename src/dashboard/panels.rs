@@ -34,13 +34,20 @@ impl App {
                     185.,
                     43.,
                     format!(
-                        "{}   {:.1}% CPU   {}",
+                        "{}   {}   {}",
                         if self.selected.is_some() {
                             "Locked"
                         } else {
                             "Preview"
                         },
-                        task.cpu,
+                        if self.drawer().is_some() {
+                            format!(
+                                "{:.1}% of system CPU",
+                                task.cpu / s.threads.len().max(1) as f32
+                            )
+                        } else {
+                            format!("{:.1}% CPU", task.cpu)
+                        },
                         bytes(task.memory)
                     ),
                     12.,
@@ -105,18 +112,27 @@ impl App {
                     true,
                 );
             } else {
-                let time = if self.paused {
-                    "Stopped"
+                let (time, dot, color) = if self.paused {
+                    ("Stopped", OR, MUT)
                 } else if self.stale() {
-                    "Stale"
+                    ("Stale", OR, MUT)
                 } else {
-                    "Recording"
+                    match self.log.active {
+                        [true, true] => ("CPU + RAM alert", RED, RED),
+                        [true, false] => ("CPU alert", RED, RED),
+                        [false, true] => ("RAM alert", RED, RED),
+                        _ if self
+                            .log
+                            .cleared
+                            .is_some_and(|ms| v.at.saturating_sub(ms) < 4000) =>
+                        {
+                            ("Alert cleared", GN, GN)
+                        }
+                        _ => ("Recording", RED, MUT),
+                    }
                 };
-                f.fill(
-                    &Path::circle(p(827., 32.), 3.5),
-                    c(if self.paused { OR } else { RED }, 1.),
-                );
-                label(f, 840., 32., time, 13., MUT);
+                f.fill(&Path::circle(p(823., 32.), 3.5), c(dot, 1.));
+                label(f, 834., 32., time, 13., color);
             }
             for (idx, (x, w, name)) in [
                 (

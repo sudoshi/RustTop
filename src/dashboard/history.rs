@@ -1,5 +1,13 @@
+use super::evidence::Evidence;
 use super::live::{Key, Sample};
-use std::{collections::VecDeque, sync::Arc};
+use crate::{
+    alerts::{load_thresholds, LoadTracker},
+    config::AlertConfig,
+};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
 
 pub const WINDOWS: [u64; 3] = [300_000, 900_000, 3_600_000];
 pub const MINUTE: u64 = 60_000;
@@ -17,8 +25,16 @@ pub struct History {
     pub events: VecDeque<(u64, usize)>,
     pub span: u64,
     pub max_gap: u64,
-    onset: [Option<u64>; 5],
-    fired: [bool; 5],
+    pub(super) overview: super::overview::Overview,
+    pub(super) evidence: BTreeMap<(u64, usize), Evidence>,
+    pub(super) alerts: AlertConfig,
+    pub(super) active: [bool; 2],
+    pub(super) cleared: Option<u64>,
+    tracker: LoadTracker,
+    continuous_from: Option<u64>,
+    glow: VecDeque<[bool; 3]>,
+    onset: [Option<u64>; 3],
+    fired: [bool; 3],
     compacted: usize,
 }
 impl History {
@@ -28,8 +44,16 @@ impl History {
             events: VecDeque::new(),
             span: WINDOWS[1],
             max_gap: interval * 2 + 150,
-            onset: [None; 5],
-            fired: [false; 5],
+            overview: Default::default(),
+            alerts: AlertConfig::default(),
+            tracker: LoadTracker::default(),
+            active: [false; 2],
+            cleared: None,
+            continuous_from: None,
+            glow: VecDeque::new(),
+            evidence: BTreeMap::new(),
+            onset: [None; 3],
+            fired: [false; 3],
             compacted: 0,
         }
     }
@@ -55,23 +79,55 @@ impl History {
         let min = self.last().saturating_sub(self.span);
         while self.first() < min {
             self.data.pop_front();
+            self.glow.pop_front();
             self.compacted = self.compacted.saturating_sub(1);
         }
+        self.overview.sync(&self.data, self.span, self.max_gap);
         while self.events.front().is_some_and(|e| e.0 < self.first()) {
-            self.events.pop_front();
+            if let Some(key) = self.events.pop_front() {
+                self.evidence.remove(&key);
+            }
         }
+    }
+    pub fn interrupt(&mut self) {
+        self.tracker = LoadTracker::default();
+        self.active = [false; 2];
+        self.cleared = None;
+        self.continuous_from = None;
+        self.onset = [None; 3];
+        self.fired = [false; 3];
     }
     pub fn push(&mut self, s: Arc<Sample>, selected: Option<Key>) {
         if !self.data.is_empty() && s.ms <= self.last() {
             return;
         }
         if s.ms - self.last() > self.max_gap {
-            self.onset = [None; 5];
-            self.fired = [false; 5];
+            self.interrupt();
+        }
+        let from = *self.continuous_from.get_or_insert(s.ms);
+        let loads = self
+            .tracker
+            .observe(s.ms, self.max_gap, s.cpu, s.ram, &self.alerts);
+        let thresholds = load_thresholds(&self.alerts);
+        let mut glow = [false; 3];
+        // Include the firing sample for RAM deltas and capture before trimming.
+        self.data.push_back(Arc::clone(&s));
+        for (i, state) in loads.iter().enumerate() {
+            if self.active[i] && !state.active {
+                self.cleared = Some(s.ms);
+            }
+            self.active[i] = state.active;
+            if let Some(start) = state.onset {
+                glow[i] = s.ms - start >= 2000;
+                if state.bookmark {
+                    let key = (s.ms, i);
+                    self.events.push_back(key);
+                    let evidence = Evidence::capture(self, i, start, thresholds[i], from);
+                    self.evidence.insert(key, evidence);
+                }
+            }
         }
         let conditions = [
-            s.cpu >= 85.,
-            s.ram >= 90.,
             s.gpu.busy.is_some_and(|v| v >= 90.),
             s.cpu_temp.is_some_and(|v| v >= 90.) || s.gpu.temp.is_some_and(|v| v >= 85.),
             s.network[1] > 3 * 1024 * 1024
@@ -83,7 +139,7 @@ impl History {
             if high {
                 let start = self.onset[i].get_or_insert(s.ms);
                 if !self.fired[i] && s.ms - *start >= 2000 {
-                    self.events.push_back((s.ms, i));
+                    self.events.push_back((s.ms, i + 2));
                     self.fired[i] = true;
                 }
             } else {
@@ -91,7 +147,8 @@ impl History {
                 self.fired[i] = false;
             }
         }
-        self.data.push_back(s);
+        glow[2] = self.fired[0];
+        self.glow.push_back(glow);
         self.trim();
         // Keep all rows for the current minute plus the 30-second process traces.
         // Bound longer recordings on machines with thousands of processes.
@@ -141,17 +198,8 @@ impl History {
         Some(sum / total as f32)
     }
     pub fn high(&self, at: u64, i: usize) -> bool {
-        let t = if i == 0 { 85. } else { 90. };
-        if self.first() + 2000 > at {
-            return false;
-        }
-        let start = self.get(at - 2000).ms;
-        let mut previous = start;
-        self.range(at, at - start).all(|s| {
-            let continuous = s.ms - previous <= self.max_gap;
-            previous = s.ms;
-            continuous && s.metric(i).is_some_and(|v| v >= t)
-        })
+        let pos = self.data.partition_point(|s| s.ms <= at);
+        pos > 0 && self.glow[pos - 1][i]
     }
     pub fn days_left(&self, at: u64) -> Option<u64> {
         let start = at.checked_sub(300_000)?;

@@ -49,10 +49,23 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 | `R` | Show the recorder and select a 5, 15 or 60 minute window. |
 | Hover or click a chart | Preview a moment or hold it for inspection. |
 | `←` and `→` | Step through recorded samples. |
-| `[` and `]` | Jump between recorded events. |
+| `[` and `]` | Jump between events. CPU and RAM markers open **What changed?** |
+| `↑` and `↓` | Select a process in the event drawer. Press `Esc` to close the drawer and keep the timeline position. |
 | `L` | Return to live readings. |
 
 The recorder keeps samples in memory for the current session. It starts with a 15 minute window and keeps the full process list for 90 seconds. Older samples keep up to 64 processes, prioritizing the selected process and the busiest ones. Layout, window size, recorder duration, transparency and motion settings are saved beside the configuration file in `config.dashboard.json`.
+
+### Spike Detective in the 0.5.0 development build
+
+Press **R** and hover over a CPU or RAM marker for a preview. Click the marker to see up to five processes with the largest measured increases. Click again to cycle through events at the same time. Choose a row to follow that process in the charts where readings are available. Press **L** to return to the latest sample. Process controls require live, unpaused readings.
+
+- **CPU** compares the average over the start of the spike with up to 60 seconds immediately beforehand. The drawer uses percentage points (pp) of total machine capacity. For example, a process moving from 2% to 40% adds 38 pp.
+- **RAM** compares resident bytes at the marker with the last reading before the spike. Shared memory and system caches can make process totals differ from system usage.
+- **Coverage** depends on the polling interval. The recorder saves each summary as the marker fires so it survives process list compaction. A process needs comparable readings to rank. Starts and exits are counted separately by comparing PID and start time at both ends. Changes between samples can go unseen. The results show correlation.
+
+CPU and RAM markers appear once per episode after two seconds at or above the configured threshold. Sustained alerts appear in the toolbar after `[alerts].min_duration_seconds` (10 by default). Setting `enabled = false` disables sustained alerts and keeps the bookmarks. Pausing or losing sampling continuity resets the timers. Desktop notifications remain inactive.
+
+**Migration from 0.4.1.** The CPU marker and glow now use the same threshold as CPU alerts. The default moves from 85% to 90%. To restore the earlier marker threshold, set `cpu_percent = 85.0` in the existing `[alerts]` section. This also changes CPU alerts. The RAM default remains 90%.
 
 ## Current Release
 
@@ -224,7 +237,7 @@ address = "127.0.0.1:9977"
 # token = "replace-me"
 ```
 
-`[process_table]` sets the process order in exports and the API. `[history]` applies to `--record-history`, and `[alerts]` sets the thresholds used by exports and the API. The dashboard saves its own layout in `config.dashboard.json`.
+`[process_table]` sets the process order in exports and the API. `[history]` applies to `--record-history`, and `[alerts]` sets the thresholds used by exports, the API and dashboard CPU and RAM events. The dashboard saves its own layout in `config.dashboard.json`.
 
 ## Architecture
 
@@ -240,7 +253,9 @@ src/
 │   ├── panels.rs              # Threads, network, thermals, storage and process panels
 │   ├── charts.rs              # Gauges and charts
 │   ├── end.rs                 # Ending the selected process
-│   ├── history.rs             # Flight recorder samples
+│   ├── history.rs             # Flight recorder samples and event markers
+│   ├── evidence.rs            # CPU and RAM comparisons at each marker
+│   ├── drawer.rs              # What changed? view and row selection
 │   ├── inspect.rs             # Detail views and recorder controls
 │   └── live.rs                # Background sampling
 └── metrics/                   # Data collection with no GUI dependencies

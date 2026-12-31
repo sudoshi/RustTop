@@ -16,11 +16,16 @@ use iced::{
 use live::{Key, Sample};
 use std::time::{Duration, Instant};
 use std::{path::PathBuf, sync::Arc};
+#[cfg(test)]
+mod benchmark;
 mod charts;
+mod drawer;
 mod end;
+mod evidence;
 mod history;
 mod inspect;
 mod live;
+mod overview;
 #[cfg(test)]
 mod tests;
 use history::History;
@@ -263,7 +268,9 @@ struct App {
     edit: bool,
     log: History,
     hold: Option<(u64, u64)>,
+    marker: Option<(u64, usize)>,
     suppress_hover: bool,
+    preview_history: bool,
     detail: Option<usize>,
     recorder: bool,
     floating: bool,
@@ -301,6 +308,7 @@ impl App {
         let prefs = Preferences::read(path.as_ref());
         let mut log = History::new(runtime.refresh_interval.as_millis() as u64);
         log.span = prefs.span;
+        log.alerts = runtime.alerts.clone();
         let full_size = Size::new(prefs.size[0], prefs.size[1]);
         Self {
             mini: cli.mini,
@@ -309,7 +317,9 @@ impl App {
             edit: false,
             log,
             hold: None,
+            marker: None,
             suppress_hover: false,
+            preview_history: false,
             detail: None,
             recorder: false,
             floating: false,
@@ -568,6 +578,11 @@ impl App {
             r(x, y + trace_height + gap, w, bar_height),
         )
     }
+    fn previews_history(&self, q: Point) -> bool {
+        !self.mini
+            && !self.edit
+            && (self.recorder && self.strip().contains(q) || self.probe(q).is_some())
+    }
     fn probe(&self, q: Point) -> Option<f32> {
         if self.mini || self.edit {
             return None;
@@ -697,7 +712,10 @@ impl App {
             }
             Msg::Wheel(q, n) => {
                 if !self.mini && !self.edit {
-                    if self.processes().contains(q) && self.detail.is_none() {
+                    if self.processes().contains(q)
+                        && self.detail.is_none()
+                        && self.drawer().is_none()
+                    {
                         let max = self.rows_at(self.held()).len().saturating_sub(self.page());
                         self.offset = self.offset.saturating_add_signed(n as isize).min(max);
                     } else if let Some(Drag::Tile(slot)) = self.hit(q) {
@@ -731,6 +749,7 @@ impl App {
             Msg::Recorder => {
                 if !self.mini {
                     self.recorder = !self.recorder;
+                    self.marker = None;
                     self.edit = false;
                     self.drag = None;
                 }
@@ -758,6 +777,7 @@ impl App {
                 let restore_border = self.floating;
                 self.floating = false;
                 self.mini = !self.mini;
+                self.marker = None;
                 self.filter = None;
                 self.edit = false;
                 self.drag = None;
@@ -803,10 +823,15 @@ impl App {
                     });
                 }
             }
-            Msg::Pause => self.paused = !self.paused,
+            Msg::Pause => {
+                self.paused = !self.paused;
+                self.log.interrupt();
+                self.ending.stage = end::Stage::Idle;
+            }
             Msg::Arrange => {
                 self.detail = None;
                 self.edit = !self.edit;
+                self.marker = None;
                 self.drag = None;
                 self.filter = None
             }
@@ -817,6 +842,7 @@ impl App {
             }
             Msg::Down(q) => {
                 self.suppress_hover = false;
+                self.preview_history = false;
                 if self.mini {
                     if q.y < 48. {
                         if q.x > 336. {
@@ -839,7 +865,7 @@ impl App {
                         return self.update(Msg::Float);
                     }
                     if now_button().contains(q) {
-                        self.hold = None;
+                        self.return_live();
                     } else if q.x <= 165. && self.floating {
                         return window::get_latest().and_then(window::drag);
                     } else if q.x > 1204. {
@@ -849,15 +875,17 @@ impl App {
                     } else if q.x > 954. {
                         return self.update(if self.edit { Msg::Reset } else { Msg::Pause });
                     }
-                } else if self.recorder && q.y >= HEIGHT + self.extra_y() - 6. {
+                } else if self.recorder && !self.edit && q.y >= HEIGHT + self.extra_y() - 6. {
                     self.recorder_down(q);
                 } else if self.edit || self.hit(q) == Some(Drag::Rail) {
                     self.drag = self.hit(q)
                 } else if self.probe(q).is_some() {
                     let v = self.snapshot(Some(q));
+                    self.seek(v.at);
                     self.hold = Some((v.at, v.end));
                     self.suppress_hover = true;
                 } else if let Some(Drag::Card(slot)) = self.hit(q) {
+                    self.marker = None;
                     let i = self.cards[slot];
                     self.detail = if self.detail == Some(i) {
                         None
@@ -867,12 +895,21 @@ impl App {
                     self.filter = None;
                 } else if let Some(Drag::Tile(slot)) = self.hit(q) {
                     if self.tiles[slot] == 2 {
+                        self.marker = None;
                         self.detail = if self.detail == Some(3) {
                             None
                         } else {
                             Some(3)
                         };
                         self.filter = None;
+                    }
+                } else if let Some(e) = self.drawer() {
+                    if let Some(index) = self.drawer_hit(q, e) {
+                        if let Some(row) = e.rows.get(index) {
+                            self.select((self.selected != Some(row.key)).then_some(row.key));
+                        } else if index == 5 {
+                            self.marker = None;
+                        }
                     }
                 } else if self.detail.is_some() {
                     if self.close_tab().contains(q) {
@@ -910,8 +947,15 @@ impl App {
             }
             Msg::Move(q) => {
                 self.suppress_hover = false;
+                self.preview_history = self.previews_history(q);
+                if self.preview_history && self.ending.stage == end::Stage::Confirm {
+                    self.ending.stage = end::Stage::Idle;
+                }
                 if self.drag == Some(Drag::Time) {
-                    self.seek(self.strip_time(q));
+                    let at = self.strip_time(q);
+                    if at != self.held() {
+                        self.seek(at);
+                    }
                 }
                 if self.drag == Some(Drag::Rail) {
                     self.split = (q.x - self.extra() * 0.16).clamp(MIN_SPLIT, MAX_SPLIT)
@@ -935,6 +979,8 @@ impl App {
                         self.ending.stage = end::Stage::Idle;
                     } else if self.filter.is_some() {
                         self.filter = None;
+                    } else if self.drawer().is_some() {
+                        self.marker = None;
                     } else if self.edit {
                         self.edit = false
                     } else if self.detail.is_some() {
@@ -942,14 +988,15 @@ impl App {
                     } else if self.selected.is_some() {
                         self.select(None);
                     } else if self.hold.is_some() {
-                        self.hold = None;
-                        self.suppress_hover = true;
+                        self.return_live();
                     } else if self.recorder {
                         return self.update(Msg::Recorder);
                     } else if self.floating {
                         return self.update(Msg::Float);
                     }
                 }
+                keyboard::Key::Named(keyboard::key::Named::ArrowDown) => self.step_change(true),
+                keyboard::Key::Named(keyboard::key::Named::ArrowUp) => self.step_change(false),
                 keyboard::Key::Named(keyboard::key::Named::ArrowLeft) if self.filter.is_none() => {
                     self.suppress_hover = true;
                     self.seek(self.log.step(self.held(), false))
@@ -957,7 +1004,7 @@ impl App {
                 keyboard::Key::Named(keyboard::key::Named::ArrowRight) if self.filter.is_none() => {
                     self.suppress_hover = true;
                     if self.log.step(self.held(), true) >= self.log.last() {
-                        self.hold = None
+                        self.return_live()
                     } else {
                         self.seek(self.log.step(self.held(), true))
                     }
@@ -983,10 +1030,7 @@ impl App {
                         match s {
                             "r" if !self.mini => return self.update(Msg::Recorder),
                             "f" => return self.update(Msg::Float),
-                            "l" => {
-                                self.hold = None;
-                                self.suppress_hover = true;
-                            }
+                            "l" => self.return_live(),
                             "t" => self.translucent = !self.translucent,
                             "a" => {
                                 self.motion = !self.motion;
@@ -1001,6 +1045,7 @@ impl App {
                                 self.event(true)
                             }
                             "1" | "2" | "3" | "4" if !self.mini && !self.edit => {
+                                self.marker = None;
                                 self.detail = Some((s.as_bytes()[0] - b'1') as usize)
                             }
                             "k" => self.request_end(),
@@ -1010,6 +1055,7 @@ impl App {
                             "/" if !self.mini => {
                                 self.detail = None;
                                 self.edit = false;
+                                self.marker = None;
                                 self.filter = Some(String::new());
                             }
                             _ => {}
@@ -1052,7 +1098,9 @@ impl canvas::Program<Msg> for App {
                 Some(Msg::Up(q))
             }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. })
-                if self.drag.is_some() || self.suppress_hover =>
+                if self.drag.is_some()
+                    || self.suppress_hover
+                    || q.is_some_and(|pt| self.preview_history != self.previews_history(pt)) =>
             {
                 q.map(Msg::Move)
             }
@@ -1088,6 +1136,13 @@ impl canvas::Program<Msg> for App {
         }
         if self.edit && self.hit(q).is_some() {
             return I::Grab;
+        }
+        if let Some(e) = self.drawer().filter(|_| self.processes().contains(q)) {
+            return if self.drawer_hit(q, e).is_some() {
+                I::Pointer
+            } else {
+                I::default()
+            };
         }
         if self.probe(q).is_some() {
             return I::Crosshair;
@@ -1199,11 +1254,14 @@ impl canvas::Program<Msg> for App {
         if self.mini {
             self.compact(&mut f)
         } else {
-            let v = self.snapshot(cursor.position_in(b).map(|q| self.map_point(q)));
+            let hover = cursor.position_in(b).map(|q| self.map_point(q));
+            let v = self.snapshot(hover);
             self.top(&mut f, v);
             self.draw_gauges(&mut f, v);
             self.tiles(&mut f, v);
-            if let Some(i) = self.detail {
+            if let Some(e) = self.drawer() {
+                self.draw_drawer(&mut f, e, hover);
+            } else if let Some(i) = self.detail {
                 self.details(&mut f, v, i)
             } else {
                 self.table(&mut f, v);
