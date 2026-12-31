@@ -27,6 +27,7 @@ fn profile(busy: bool) {
         total: 32 << 30,
         tasks: (0..1000)
             .map(|i| live::Process {
+                container: None,
                 parent: None,
                 key: (i + 100, 42),
                 name: format!("synthetic-{i}").into(),
@@ -109,4 +110,48 @@ fn idle_hour() {
 #[ignore = "70 simulated minutes, run in release mode"]
 fn spike_hour() {
     profile(true);
+}
+
+/// Wall time inside the real collector, including slower 5-second refreshes.
+/// No process names, device labels, paths or hardware identifiers are printed.
+#[test]
+#[ignore = "30 seconds of live sampling, run in release mode"]
+fn collector_cost() {
+    let interval = Duration::from_millis(500);
+    for enabled in [false, true] {
+        let cold = Instant::now();
+        let mut collector = live::Collector::new(enabled);
+        let init_ms = cold.elapsed().as_millis();
+        let origin = Instant::now();
+        let mut deadline = origin + interval;
+        let mut costs = vec![];
+        let mut devices = 0;
+        let mut tasks = vec![];
+        let mut overruns = 0;
+        let mut gaps = 0;
+        let mut last = None;
+        for _ in 0..30 {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            let now = Instant::now();
+            let s = black_box(collector.collect(origin));
+            costs.push(now.elapsed().as_micros());
+            devices = devices.max(s.gpus().filter(|g| !g.id.is_empty()).count());
+            tasks.push(s.tasks.len());
+            if last.replace(s.ms).is_some_and(|t| s.ms - t > 1150) {
+                gaps += 1;
+            }
+            deadline += interval;
+            if deadline < Instant::now() {
+                overruns += 1;
+                deadline = Instant::now() + interval;
+            }
+        }
+        costs.sort_unstable();
+        tasks.sort_unstable();
+        eprintln!("collector gpu={enabled} init_ms={init_ms} devices={devices} processes={} samples={} overruns={overruns} gaps={gaps} collect_us=[{},{},{}]",
+            tasks[14], costs.len(), costs[14], costs[28], costs[29]);
+        if !enabled {
+            assert_eq!(devices, 0);
+        }
+    }
 }

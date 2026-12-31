@@ -26,6 +26,8 @@ struct Header {
     span_ms: u64,
     max_gap_ms: u64,
     samples: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    gpu_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -33,6 +35,8 @@ struct SavedSample {
     sample: Arc<Sample>,
     glow: [bool; 3],
     markers: [bool; 5],
+    #[serde(default, skip_serializing_if = "super::devices::Flags::vacant")]
+    devices: super::devices::Flags,
     evidence: [Option<Evidence>; 2],
 }
 
@@ -51,7 +55,9 @@ impl Header {
         if self.format != FORMAT || self.schema_version != VERSION {
             return Err(invalid("Unsupported recording format or version"));
         }
-        if !(1..=MAX_SAMPLES).contains(&self.samples)
+        if self.gpu_id.len() > 160
+            || self.gpu_id.chars().any(char::is_control)
+            || !(1..=MAX_SAMPLES).contains(&self.samples)
             || !history::WINDOWS.contains(&self.span_ms)
             || !(650..=120_150).contains(&self.max_gap_ms)
         {
@@ -71,15 +77,22 @@ impl SavedSample {
             || s.threads.len() > 4096
             || s.threads.is_empty()
             || s.threads.iter().any(|v| !pct(*v))
-            || s.gpu.busy.is_some_and(|v| !pct(v))
             || s.battery.is_some_and(|v| v.percent > 100)
-            || s.gpu.name.len() > 4096
-            || s.gpu
-                .temp
+            || s.cpu_clusters
+                .is_some_and(|v| v.iter().any(|n| !(1..=4096).contains(n)))
+            || s.other_gpus.len() >= crate::metrics::gpu::MAX_DEVICES
+            || !self.devices.valid(1 + s.other_gpus.len())
+            || self.devices.busy_marker != 0 && !self.markers[2]
+            || self.devices.heat_marker != 0 && !self.markers[3]
+            || s.gpus().any(|g| !g.valid())
+            || (!s.other_gpus.is_empty() && {
+                let mut ids = std::collections::HashSet::new();
+                s.gpus().any(|g| g.id.is_empty() || !ids.insert(&g.id))
+            })
+            || s.cpu_temp
                 .into_iter()
-                .chain(s.cpu_temp)
                 .chain(s.disk_temp)
-                .chain(s.gpu.watts)
+                .chain(s.system_temp)
                 .any(|v| !v.is_finite())
             || s.pressure.as_ref().is_some_and(|v| v.len() > 128)
             || s.interfaces.iter().any(|(name, _, _)| name.len() > 4096)
@@ -95,9 +108,12 @@ impl SavedSample {
             || s.disks.len() > 4096
             || s.tasks.len() > 32_768
             || s.tasks.windows(2).any(|p| p[0].key >= p[1].key)
-            || s.tasks
-                .iter()
-                .any(|p| p.name.len() > 4096 || !(0.0..=1_000_000.).contains(&p.cpu))
+            || s.tasks.iter().any(|p| {
+                p.name.len() > 4096
+                    || !(0.0..=1_000_000.).contains(&p.cpu)
+                    || p.container
+                        .is_some_and(|n| n == 0 || p.key.0 == 0 || p.key.1 == 0)
+            })
         {
             return Err(invalid("Invalid sample, process order or measurement"));
         }
@@ -143,7 +159,8 @@ impl Recording {
             .data
             .iter()
             .zip(&h.glow)
-            .map(|(sample, glow)| {
+            .enumerate()
+            .map(|(index, (sample, glow))| {
                 let mut markers = [false; 5];
                 while let Some((_, kind)) = events.next_if(|(ms, _)| *ms == sample.ms) {
                     markers[kind] = true;
@@ -151,6 +168,7 @@ impl Recording {
                 SavedSample {
                     sample: sample.clone(),
                     glow: *glow,
+                    devices: h.devices.flags[index],
                     markers,
                     evidence: std::array::from_fn(|kind| {
                         h.evidence.get(&(sample.ms, kind)).cloned()
@@ -166,6 +184,7 @@ impl Recording {
                 span_ms: h.span,
                 max_gap_ms: h.max_gap,
                 samples: h.data.len(),
+                gpu_id: h.devices.selected.clone(),
             },
             frames,
         }
@@ -265,10 +284,17 @@ impl Recording {
         let mut h = History::new((self.header.max_gap_ms - 150) / 2);
         h.max_gap = self.header.max_gap_ms;
         h.span = self.header.span_ms;
+        h.devices.selected = self.header.gpu_id;
+        if h.devices.selected.is_empty() {
+            if let Some(first) = self.frames.first() {
+                h.devices.selected.clone_from(&first.sample.gpu.id);
+            }
+        }
         for frame in self.frames {
             let ms = frame.sample.ms;
             h.data.push_back(frame.sample);
             h.glow.push_back(frame.glow);
+            h.devices.flags.push_back(frame.devices);
             for (i, active) in frame.markers.into_iter().enumerate() {
                 if active {
                     h.events.push_back((ms, i));
@@ -304,6 +330,7 @@ mod tests {
                     ram: percent,
                     time: "12:30:10".into(),
                     tasks: vec![super::super::live::Process {
+                        container: None,
                         parent: None,
                         key: (100, 500),
                         name: "Example".into(),

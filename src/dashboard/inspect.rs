@@ -126,6 +126,11 @@ impl App {
         self.ending.stage = end::Stage::Idle;
     }
     fn open_event(&mut self, key: (u64, usize)) {
+        let adapters = self.log.event_adapters(key.0, key.1);
+        if adapters != 0 {
+            self.log
+                .switch_device(key.0, adapters.trailing_zeros() as usize);
+        }
         self.seek(key.0);
         self.marker = Some(key);
         self.recorder = true;
@@ -337,7 +342,19 @@ impl App {
                         }
                     )
                 } else {
-                    history::LABELS[i].into()
+                    let mask = self.log.event_adapters(ms, i);
+                    if mask != 0 && !self.log.get(ms).other_gpus.is_empty() {
+                        let first = mask.trailing_zeros() + 1;
+                        let more = mask.count_ones() - 1;
+                        let extra = if more > 0 {
+                            format!(" +{more}")
+                        } else {
+                            String::new()
+                        };
+                        format!("{}  ·  GPU {first}{extra}", history::LABELS[i])
+                    } else {
+                        history::LABELS[i].into()
+                    }
                 };
                 color = col;
             }

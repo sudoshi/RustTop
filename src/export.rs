@@ -66,10 +66,15 @@ pub struct NetworkSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GpuSnapshot {
+    pub id: String,
     pub name: String,
-    pub usage_percent: f32,
-    pub vram_used: u64,
-    pub vram_total: u64,
+    pub usage_percent: Option<f32>,
+    pub vram_used: Option<u64>,
+    pub vram_total: Option<u64>,
+    pub shared_bytes: Option<u64>,
+    pub fan_rpm: Option<u64>,
+    pub fan_percent: Option<u32>,
+    pub clock_mhz: Option<u64>,
     pub temperature: Option<f32>,
     pub power_watts: Option<f32>,
 }
@@ -84,6 +89,7 @@ pub struct BatterySnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SensorSnapshot {
+    pub id: String,
     pub label: String,
     pub temperature: Option<f32>,
     pub critical: Option<f32>,
@@ -152,12 +158,17 @@ impl SystemSnapshot {
                 .devices
                 .iter()
                 .map(|gpu| GpuSnapshot {
+                    id: gpu.id.clone(),
                     name: gpu.name.clone(),
-                    usage_percent: gpu.gpu_usage,
-                    vram_used: gpu.vram_used,
-                    vram_total: gpu.vram_total,
-                    temperature: gpu.temperature_edge.or(gpu.temperature_junction),
-                    power_watts: gpu.power_watts,
+                    usage_percent: gpu.busy,
+                    vram_used: gpu.vram.map(|v| v.0),
+                    vram_total: gpu.vram.map(|v| v.1),
+                    shared_bytes: gpu.shared_bytes,
+                    temperature: gpu.temp,
+                    power_watts: gpu.watts,
+                    fan_rpm: gpu.fan,
+                    fan_percent: gpu.fan_percent,
+                    clock_mhz: gpu.clock,
                 })
                 .collect(),
             batteries: metrics
@@ -176,6 +187,7 @@ impl SystemSnapshot {
                 .components
                 .iter()
                 .map(|sensor| SensorSnapshot {
+                    id: sensor.id.clone(),
                     label: sensor.label.clone(),
                     temperature: sensor.temperature,
                     critical: sensor.critical,

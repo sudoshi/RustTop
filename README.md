@@ -43,7 +43,7 @@ CPU thread bars and all three gauges use the displayed percentage. Green covers 
 | `F` | Float the dashboard above other windows or pin Mini. |
 | `E` | Rearrange panels and gauges by dragging them. Drag the divider to resize the CPU column. |
 | `T` | Toggle transparent gaps. |
-| `1` through `4` | Inspect CPU, RAM, GPU or network details. |
+| `1` through `4` | Inspect CPU, RAM, GPU or network details. Press `U` to cycle GPUs. |
 | `/` | Filter processes by name or PID. Click a column to sort, scroll to browse, or click a row to follow that process. |
 | `I` | Inspect the selected process. Without a selection, open individual rankings. |
 | `G` or `J` | Show app groups or individual rankings. Use `1`–`4` to choose a metric. |
@@ -110,6 +110,23 @@ Press **comma** in the full dashboard, or open **? → Preferences**. The **Orig
 - **Battery.** Thermals shows the first available system battery percentage. A plus sign means charging. The readout disappears when charge data is unavailable.
 
 Preferences save automatically beside the configuration file. A standalone `--replay` session leaves those files alone, disables the tray and never starts live monitoring.
+
+### Hardware and developer tools in 0.9.0
+
+Press **3** for GPU details, then **U** or **Next** to choose another adapter. The gauge, temperatures, history, averages and replay follow its ID. Cards with the same name stay separate. A missing counter appears as a dash. Press **1** for CPU details, including performance and efficiency core counts when macOS provides them. See [GPU and sensor coverage](docs/gpu-support-matrix.md) for device limits and [API changes](docs/api.md#gpu-and-sensor-fields) for nullable measurements.
+
+On Linux, start with `rust_top --containers` to enable cgroup lookup. Press **G** and then **H** to switch between apps and recognized containers. The switch appears when the sample has container data. **Enter** expands a group, even with one member. RustTop reads local cgroup membership for new process identities and checks again every five seconds. It recognizes Docker, Podman, containerd and CRI-O patterns, subject to namespace visibility and permissions. Unknown memberships are skipped. Only session numbers enter recordings. Paths and runtime IDs stay out of the file. No daemon connection is needed.
+
+To compare builds, use the same command, machine, polling interval and cache state before and after a change. Choose a new output file each time.
+
+```sh
+rust_top --measure-build before.json -- cargo build --locked
+# Apply the change and restore comparable build conditions.
+rust_top --measure-build after.json -- cargo build --locked
+rust_top --compare-builds before.json after.json
+```
+
+RustTop runs the program after `--` directly and returns its exit code when available. The program inherits the terminal. Reports contain elapsed time, machine characteristics, sampling coverage, aggregate CPU and memory, and exit status. Command arguments, environment variables and process names are excluded. The offline comparison prints JSON with **candidate minus baseline** differences and warns about failed builds, limited coverage or mismatched machines. Other activity affects whole-machine totals. Fast commands can finish between samples. Missing CPU measurements remain null. Use `--interval 250` before `--measure-build` for shorter tasks.
 
 ## Current Release
 
@@ -337,6 +354,7 @@ src/
 | NVIDIA GPU | `nvml-wrapper`, dynamically loaded at runtime |
 | Linux AMD/Intel GPU | sysfs discovery and metrics where exposed |
 | macOS GPU | IOKit data via `ioreg` |
+| Windows GPU and thermal zones | DXGI adapters and PDH counters when available |
 
 ## Platform Support
 
@@ -348,8 +366,9 @@ src/
 | Disk and network | Supported | Supported | Baseline support |
 | Battery | Supported where exposed | Partial | Partial |
 | Sensors | Platform dependent | Platform dependent | Platform dependent |
-| AMD GPU | sysfs | IOKit baseline | Planned |
-| NVIDIA GPU | NVML | NVML if available | NVML if available |
+| AMD and Intel GPU | DRM sysfs | IOAccelerator where available | DXGI and PDH |
+| NVIDIA GPU | NVML | IOAccelerator where available | NVML or DXGI and PDH |
+| Apple Silicon | — | Performance and efficiency core counts, GPU load and shared memory when exposed | — |
 | Installer | `.deb` | Universal `.dmg` | `.msi` |
 
 See `docs/platform-support.md`, `docs/platform-capability-matrix.md`, and `docs/gpu-support-matrix.md` for deeper detail.
@@ -446,8 +465,7 @@ killall Finder && killall Dock
 Contributions are welcome. Useful areas include:
 
 - Deeper Intel GPU telemetry.
-- Windows-native GPU, process and sensor support.
-- Apple Silicon GPU metrics.
+- Verification on more Windows adapters and Apple Silicon systems.
 - Flatpak completion.
 - Additional package formats such as RPM, AppImage, Homebrew, winget, and Chocolatey.
 - Accessibility, keyboard workflow, and performance profiling.

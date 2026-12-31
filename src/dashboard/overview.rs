@@ -19,13 +19,13 @@ struct Bucket {
 }
 
 impl Bucket {
-    fn new(s: &Sample) -> Self {
+    fn new(s: &Sample, device: &str) -> Self {
         Self {
             first: s.ms,
             gap_before: s.gap_before,
             last: s.ms,
             metrics: std::array::from_fn(|i| {
-                let value = s.metric(i).filter(|v| v.is_finite())?;
+                let value = s.value_on(i, device).filter(|v| v.is_finite())?;
                 Some(Extrema {
                     low: (s.ms, value),
                     high: (s.ms, value),
@@ -34,11 +34,11 @@ impl Bucket {
         }
     }
 
-    fn add(&mut self, s: &Sample) {
+    fn add(&mut self, s: &Sample, device: &str) {
         self.last = s.ms;
         for (i, metric) in self.metrics.iter_mut().enumerate() {
             // A missing measurement breaks the line for that metric only.
-            let Some(value) = s.metric(i).filter(|v| v.is_finite()) else {
+            let Some(value) = s.value_on(i, device).filter(|v| v.is_finite()) else {
                 *metric = None;
                 continue;
             };
@@ -61,26 +61,26 @@ pub(super) struct Overview {
 }
 
 impl Overview {
-    fn append(&mut self, sample: &Sample, max_gap: u64) {
+    fn append(&mut self, sample: &Sample, max_gap: u64, device: &str) {
         if let Some(last) = self.buckets.back_mut() {
             if !sample.gap_before
                 && sample.ms / self.width == last.first / self.width
                 && sample.ms - last.last <= max_gap
             {
-                last.add(sample);
+                last.add(sample, device);
                 return;
             }
         }
-        self.buckets.push_back(Bucket::new(sample));
+        self.buckets.push_back(Bucket::new(sample, device));
     }
 
-    pub fn sync(&mut self, data: &VecDeque<Arc<Sample>>, span: u64, max_gap: u64) {
+    pub fn sync(&mut self, data: &VecDeque<Arc<Sample>>, span: u64, max_gap: u64, device: &str) {
         let width = span.div_ceil(1200).max(1);
         if self.width != width {
             self.width = width;
             self.buckets.clear();
             for sample in data {
-                self.append(sample, max_gap);
+                self.append(sample, max_gap, device);
             }
             return;
         }
@@ -94,16 +94,16 @@ impl Overview {
         // Recompute only the partial leading bucket when its old extreme expires.
         if let Some(bucket) = self.buckets.front_mut().filter(|b| b.first < first.ms) {
             let end = bucket.last;
-            *bucket = Bucket::new(first);
+            *bucket = Bucket::new(first, device);
             for sample in data.iter().skip(1).take_while(|s| s.ms <= end) {
-                bucket.add(sample);
+                bucket.add(sample, device);
             }
         }
         if let Some(last) = data
             .back()
             .filter(|s| self.buckets.back().is_none_or(|b| b.last < s.ms))
         {
-            self.append(last, max_gap);
+            self.append(last, max_gap, device);
         }
     }
 
@@ -149,7 +149,7 @@ mod tests {
                 cpu: if n == 1 { 99. } else { 2. },
                 ..Default::default()
             }));
-            overview.sync(&data, 3_600_000, 650);
+            overview.sync(&data, 3_600_000, 650, "");
         }
         let mut points = vec![];
         overview.trace(0, 650, |ms, v, join| points.push((ms, v, join)));
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(points.iter().filter(|p| !p.2).count(), 2);
         overview.trace(2, 650, |_, _, _| panic!("unavailable GPU"));
         data.drain(..2);
-        overview.sync(&data, 3_600_000, 650);
+        overview.sync(&data, 3_600_000, 650, "");
         overview.trace(0, 650, |ms, v, _| {
             assert!(ms >= 500);
             assert_eq!(v, 2.);

@@ -1,3 +1,4 @@
+use super::devices::{Devices, Episode};
 use super::evidence::Evidence;
 use super::live::{Key, Sample};
 use crate::{
@@ -33,8 +34,9 @@ pub struct History {
     tracker: LoadTracker,
     continuous_from: Option<u64>,
     pub(super) glow: VecDeque<[bool; 3]>,
-    onset: [Option<u64>; 3],
-    fired: [bool; 3],
+    pub(super) devices: Devices,
+    cpu_heat: Episode,
+    upload: Episode,
     compacted: usize,
 }
 impl History {
@@ -52,8 +54,9 @@ impl History {
             continuous_from: None,
             glow: VecDeque::new(),
             evidence: BTreeMap::new(),
-            onset: [None; 3],
-            fired: [false; 3],
+            devices: Default::default(),
+            cpu_heat: Default::default(),
+            upload: Default::default(),
             compacted: 0,
         }
     }
@@ -80,9 +83,11 @@ impl History {
         while self.first() < min {
             self.data.pop_front();
             self.glow.pop_front();
+            self.devices.flags.pop_front();
             self.compacted = self.compacted.saturating_sub(1);
         }
-        self.overview.sync(&self.data, self.span, self.max_gap);
+        self.overview
+            .sync(&self.data, self.span, self.max_gap, &self.devices.selected);
         while self.events.front().is_some_and(|e| e.0 < self.first()) {
             if let Some(key) = self.events.pop_front() {
                 self.evidence.remove(&key);
@@ -94,8 +99,9 @@ impl History {
         self.active = [false; 2];
         self.cleared = None;
         self.continuous_from = None;
-        self.onset = [None; 3];
-        self.fired = [false; 3];
+        self.devices.interrupt();
+        self.cpu_heat = Default::default();
+        self.upload = Default::default();
     }
     pub fn push(&mut self, mut s: Arc<Sample>, selected: Option<Key>) {
         if !self.data.is_empty() && s.ms <= self.last() {
@@ -130,27 +136,25 @@ impl History {
                 }
             }
         }
-        let conditions = [
-            s.gpu.busy.is_some_and(|v| v >= 90.),
-            s.cpu_temp.is_some_and(|v| v >= 90.) || s.gpu.temp.is_some_and(|v| v >= 85.),
-            s.network[1] > 3 * 1024 * 1024
-                && self
-                    .mean(s.ms, 4, MINUTE)
-                    .is_some_and(|m| s.network[1] as f32 > 2. * m),
-        ];
-        for (i, high) in conditions.into_iter().enumerate() {
-            if high {
-                let start = self.onset[i].get_or_insert(s.ms);
-                if !self.fired[i] && s.ms - *start >= 2000 {
-                    self.events.push_back((s.ms, i + 2));
-                    self.fired[i] = true;
-                }
-            } else {
-                self.onset[i] = None;
-                self.fired[i] = false;
-            }
+        let devices = self.devices.observe(&s);
+        glow[2] = devices.high & 1 != 0;
+        if devices.busy_marker != 0 {
+            self.events.push_back((s.ms, 2));
         }
-        glow[2] = self.fired[0];
+        if self
+            .cpu_heat
+            .rising(s.ms, s.cpu_temp.is_some_and(|v| v >= 90.))
+            || devices.heat_marker != 0
+        {
+            self.events.push_back((s.ms, 3));
+        }
+        let surge = s.network[1] > 3 * 1024 * 1024
+            && self
+                .mean(s.ms, 4, MINUTE)
+                .is_some_and(|m| s.network[1] as f32 > 2. * m);
+        if self.upload.rising(s.ms, surge) {
+            self.events.push_back((s.ms, 4));
+        }
         self.glow.push_back(glow);
         self.trim();
         // Keep all rows for the current minute plus the 30-second process traces.
@@ -177,7 +181,10 @@ impl History {
         let mut total = 0;
         for s in self.range(at, span + self.max_gap).rev() {
             let elapsed = prev - s.ms.max(start);
-            if let Some(v) = s.metric(id).filter(|_| !gap && elapsed <= self.max_gap) {
+            if let Some(v) = self
+                .metric(s, id)
+                .filter(|_| !gap && elapsed <= self.max_gap)
+            {
                 sum += v * elapsed as f32;
                 total += elapsed;
             }
@@ -194,7 +201,21 @@ impl History {
     }
     pub fn high(&self, at: u64, i: usize) -> bool {
         let pos = self.data.partition_point(|s| s.ms <= at);
-        pos > 0 && self.glow[pos - 1][i]
+        if pos == 0 {
+            return false;
+        }
+        if i == 2 {
+            let s = &self.data[pos - 1];
+            if let Some(n) = self.position(s) {
+                return if n == 0 {
+                    self.glow[pos - 1][2]
+                } else {
+                    self.devices.flags[pos - 1].high & (1 << n) != 0
+                };
+            }
+            return false;
+        }
+        self.glow[pos - 1][i]
     }
     pub fn days_left(&self, at: u64) -> Option<u64> {
         let start = at.checked_sub(300_000)?;

@@ -58,6 +58,7 @@ pub(super) struct Row {
     pub value: Option<f64>,
     pub members: usize,
     pub indented: bool,
+    pub container: bool,
     pub partial: bool,
     pub state: Option<&'static str>,
 }
@@ -69,12 +70,13 @@ impl Row {
             value,
             members: 1,
             indented: false,
+            container: false,
             partial: false,
             state: None,
         }
     }
     pub fn group(&self) -> bool {
-        self.members > 1
+        self.container || self.members > 1
     }
     pub fn id(&self) -> (bool, Key) {
         (self.group(), self.key)
@@ -90,6 +92,20 @@ fn order(a: &Row, b: &Row) -> std::cmp::Ordering {
 /// Return only measured rates. A family's total is a lower bound if any of
 /// its members lacks a counter. This is not a claim of exclusive memory use.
 pub(super) fn ranked(s: &Sample, metric: usize, grouped: bool, expanded: Option<Key>) -> Vec<Row> {
+    rank(s, metric, grouped, false, expanded)
+}
+
+pub(super) fn containers(s: &Sample, metric: usize, expanded: Option<Key>) -> Vec<Row> {
+    rank(s, metric, true, true, expanded)
+}
+
+fn rank(
+    s: &Sample,
+    metric: usize,
+    grouped: bool,
+    containers: bool,
+    expanded: Option<Key>,
+) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut helpers = Vec::new();
     let mut roots = BTreeMap::<Key, usize>::new();
@@ -101,9 +117,21 @@ pub(super) fn ranked(s: &Sample, metric: usize, grouped: bool, expanded: Option<
             }
             continue;
         }
-        let root = root(s, p);
+        // Group headers have no process identity. A singleton container
+        // must still expand to a real, separately selectable member.
+        let root = if containers {
+            let Some(alias) = p.container else { continue };
+            (0, u64::from(alias))
+        } else {
+            root(s, p)
+        };
         let i = *roots.entry(root).or_insert_with(|| {
             let mut row = Row::task(s.find(root).unwrap_or(p), None);
+            if containers {
+                row.key = root;
+                row.container = true;
+                row.name = format!("Container {}", root.1).into();
+            }
             row.members = 0;
             rows.push(row);
             rows.len() - 1

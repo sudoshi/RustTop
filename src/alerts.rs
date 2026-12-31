@@ -203,23 +203,7 @@ fn alert_candidates(metrics: &SystemMetrics, config: &AlertConfig) -> Vec<AlertC
     }
 
     for gpu in &metrics.gpu.devices {
-        if let Some(temp) = gpu.temperature_edge.or(gpu.temperature_junction) {
-            push_temperature_candidate(
-                &mut alerts,
-                &format!("gpu-temp:{}", gpu.name),
-                &format!("GPU {}", gpu.name),
-                temp,
-                config.gpu_temperature_c,
-                config.gpu_temperature_c + 10.0,
-            );
-        }
-        push_percent_candidate(
-            &mut alerts,
-            &format!("gpu-vram:{}", gpu.name),
-            &format!("GPU VRAM {}", gpu.name),
-            gpu.vram_usage_percent,
-            config.gpu_vram_percent,
-        );
+        device_alerts(&mut alerts, gpu, config);
     }
 
     for sensor in &metrics.sensors.components {
@@ -231,7 +215,7 @@ fn alert_candidates(metrics: &SystemMetrics, config: &AlertConfig) -> Vec<AlertC
             let warning_threshold = config.sensor_warm_c.min(critical_threshold);
             push_temperature_candidate(
                 &mut alerts,
-                &format!("sensor:{}", sensor.label),
+                &format!("sensor:{}", sensor.id),
                 &sensor.label,
                 temp,
                 warning_threshold,
@@ -262,6 +246,32 @@ fn alert_candidates(metrics: &SystemMetrics, config: &AlertConfig) -> Vec<AlertC
     }
 
     alerts
+}
+
+fn device_alerts(
+    alerts: &mut Vec<AlertCandidate>,
+    gpu: &crate::metrics::gpu::Gpu,
+    config: &AlertConfig,
+) {
+    if let Some(temp) = gpu.temp {
+        push_temperature_candidate(
+            alerts,
+            &format!("gpu-temp:{}", gpu.id),
+            &format!("GPU {} ({})", gpu.name, gpu.id),
+            temp,
+            config.gpu_temperature_c,
+            config.gpu_temperature_c + 10.,
+        );
+    }
+    if let Some((used, total)) = gpu.vram.filter(|(_, t)| *t != 0) {
+        push_percent_candidate(
+            alerts,
+            &format!("gpu-vram:{}", gpu.id),
+            &format!("GPU VRAM {} ({})", gpu.name, gpu.id),
+            used as f32 * 100. / total as f32,
+            config.gpu_vram_percent,
+        );
+    }
 }
 
 fn push_percent_candidate(
@@ -468,4 +478,24 @@ mod load_tests {
             .iter()
             .any(|a| matches!(a.key.as_str(), "cpu" | "memory")));
     }
+}
+
+#[test]
+fn identical_gpu_models_have_independent_alerts_and_missing_vram_is_not_zero() {
+    let mut candidates = vec![];
+    let config = AlertConfig {
+        gpu_vram_percent: 0.,
+        ..Default::default()
+    };
+    for id in ["pci:a", "pci:b"] {
+        let gpu = crate::metrics::gpu::Gpu {
+            id: id.into(),
+            name: "Twin".into(),
+            temp: Some(95.),
+            ..Default::default()
+        };
+        device_alerts(&mut candidates, &gpu, &config);
+    }
+    assert_eq!(candidates.len(), 2);
+    assert_ne!(candidates[0].key, candidates[1].key);
 }

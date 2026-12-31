@@ -30,6 +30,7 @@ pub(super) struct Pane {
     source: Arc<Sample>,
     frozen: bool,
     metric: usize,
+    containers: bool,
     expanded: Option<Key>,
     cursor: Option<(bool, Key)>,
     rows: Vec<Row>,
@@ -37,6 +38,11 @@ pub(super) struct Pane {
 }
 
 impl Pane {
+    fn can_group_containers(&self) -> bool {
+        self.tab == Tab::Groups
+            && (self.containers || self.source.tasks.iter().any(|p| p.container.is_some()))
+    }
+
     fn cursor(&self) -> usize {
         self.rows
             .iter()
@@ -57,6 +63,7 @@ impl Pane {
         let s = &self.source;
         self.rows = match self.tab {
             Tab::Inspect => vec![],
+            Tab::Groups if self.containers => families::containers(s, self.metric, self.expanded),
             Tab::Ranked | Tab::Groups => {
                 families::ranked(s, self.metric, self.tab == Tab::Groups, self.expanded)
             }
@@ -107,6 +114,9 @@ fn tab_rect(b: Rect, i: usize, y: f32) -> Rect {
 fn row_rect(b: Rect, i: usize) -> Rect {
     r(b.x + 12., b.y + 151. + 34. * i as f32, b.width - 24., 32.)
 }
+fn containers_button(b: Rect) -> Rect {
+    r(b.x + 188., b.y + 123., 136., 25.)
+}
 fn watch_button(b: Rect) -> Rect {
     r(b.x + 18., b.y + b.height - 52., 156., 32.)
 }
@@ -120,6 +130,7 @@ enum Action {
     Metric(usize),
     Row(usize),
     Watch,
+    Containers,
     Follow,
 }
 
@@ -156,6 +167,7 @@ impl App {
             source: sample,
             frozen: self.hold.is_some() || self.replay.is_some(),
             metric: 0,
+            containers: false,
             expanded: None,
             cursor: self.selected.map(|k| (false, k)),
             rows: vec![],
@@ -187,6 +199,9 @@ impl App {
             }
             return None;
         }
+        if panel.can_group_containers() && containers_button(b).contains(q) {
+            return Some(Action::Containers);
+        }
         if let Some(i) = (0..4).find(|&i| tab_rect(b, i, 91.).contains(q)) {
             return Some(Action::Metric(i));
         }
@@ -215,6 +230,7 @@ impl App {
             Msg::Key(k) => match k.as_ref() {
                 K::Character("i") => Some(Action::Tab(Tab::Inspect)),
                 K::Character("g") => Some(Action::Tab(Tab::Groups)),
+                K::Character("h") if panel.can_group_containers() => Some(Action::Containers),
                 K::Character("j") => Some(Action::Tab(Tab::Ranked)),
                 K::Character("w") => Some(Action::Tab(Tab::Watches)),
                 K::Character("v") if panel.tab == Tab::Inspect => Some(Action::Watch),
@@ -246,6 +262,11 @@ impl App {
         match action {
             Some(Action::Tab(tab)) => {
                 panel.tab = tab;
+            }
+            Some(Action::Containers) => {
+                panel.containers = !panel.containers;
+                panel.cursor = None;
+                panel.expanded = None;
             }
             Some(Action::Metric(i)) => {
                 panel.metric = i;
@@ -366,12 +387,25 @@ impl App {
         let rows = &panel.rows;
         let count = rows.len();
         let heading = match panel.tab {
+            Tab::Groups if panel.containers => "Containers",
             Tab::Groups => "Process families",
             Tab::Watches => "Watched processes",
             _ => "Processes",
         };
         let items = rows.iter().filter(|r| !r.indented).count();
         label(f, x, y + 136., format!("{heading}    {items}"), 12., MUT);
+        if panel.can_group_containers() {
+            button(
+                f,
+                containers_button(b),
+                if panel.containers {
+                    "H   Apps"
+                } else {
+                    "H   Containers"
+                },
+                false,
+            );
+        }
         end(f, right - 133., y + 136., "PID", 12., MUT);
         let unit = ["System CPU", "Resident", "Read + write", "Down + up"][panel.metric];
         end(f, right, y + 136., unit, 12., MUT);
@@ -426,7 +460,9 @@ impl App {
             if row.state.is_some() {
                 end(f, right - 235., cy, state, 12., MUT);
             }
-            end(f, right - 133., cy, row.key.0, 12., MUT);
+            if !row.container {
+                end(f, right - 133., cy, row.key.0, 12., MUT);
+            }
             let reading = row.value.map_or_else(
                 || "—".into(),
                 |v| {
@@ -454,6 +490,8 @@ impl App {
             "Measured rates only. ≥ means a helper lacks a counter."
         } else if panel.metric >= 2 {
             "Only measured rates are ranked. A dash means unavailable."
+        } else if panel.tab == Tab::Groups && panel.containers {
+            "Recognized containers only. Enter expands a group."
         } else if panel.tab == Tab::Groups {
             "Groups follow parent identities. Enter expands or inspects."
         } else if panel.tab == Tab::Watches {

@@ -22,6 +22,9 @@ mod benchmark;
 mod charts;
 mod companion;
 mod compare;
+#[cfg(any(target_os = "linux", test))]
+mod containers;
+mod devices;
 mod drawer;
 mod end;
 mod evidence;
@@ -299,6 +302,8 @@ struct App {
     replay: Option<library::Replay>,
     anchor: Option<u64>,
     gpu_enabled: bool,
+    #[cfg(target_os = "linux")]
+    containers: Option<containers::Registry>,
     origin: Instant,
     resume_after: Option<u64>,
     hold: Option<(u64, u64)>,
@@ -359,6 +364,8 @@ impl App {
             replay: None,
             anchor: None,
             gpu_enabled: runtime.gpu_allowed,
+            #[cfg(target_os = "linux")]
+            containers: cli.containers.then(containers::Registry::default),
             origin: Instant::now(),
             resume_after: None,
             hold: None,
@@ -716,7 +723,18 @@ impl App {
         }
         let (interval, gpu, origin) = (self.interval, self.gpu_enabled, self.origin);
         // Construct the collector only when iced starts a new subscription.
-        let input = stream::once(async move { live::stream(interval, gpu, origin) }).flatten();
+        #[cfg(target_os = "linux")]
+        let containers = self.containers.clone();
+        let input = stream::once(async move {
+            live::stream(
+                interval,
+                gpu,
+                origin,
+                #[cfg(target_os = "linux")]
+                containers,
+            )
+        })
+        .flatten();
         Subscription::run_with_id(("samples", interval, gpu, origin), input).map(Msg::Reading)
     }
     fn subscription(&self) -> Subscription<Msg> {
@@ -1029,7 +1047,12 @@ impl App {
                         }
                     }
                 } else if self.detail.is_some() {
-                    if self.close_tab().contains(q) {
+                    if self
+                        .device_button()
+                        .is_some_and(|button| button.contains(q))
+                    {
+                        self.next_device();
+                    } else if self.close_tab().contains(q) {
                         self.detail = None;
                     } else if let Some(i) = (0..4).find(|&i| self.tab(i).contains(q)) {
                         self.detail = Some(i);
@@ -1183,6 +1206,7 @@ impl App {
                                 self.marker = None;
                                 self.detail = Some((s.as_bytes()[0] - b'1') as usize)
                             }
+                            "u" if !self.mini && !self.edit => self.next_device(),
                             "k" => self.request_end(),
                             "m" => return self.update(Msg::Toggle),
                             "p" => return self.update(Msg::Pin),
@@ -1307,6 +1331,7 @@ impl canvas::Program<Msg> for App {
             && (matches!(self.hit(q), Some(Drag::Card(_)))
                 || matches!(self.hit(q),Some(Drag::Tile(i)) if self.tiles[i]==2))
             || self.recorder && q.y > HEIGHT + self.extra_y()
+            || self.device_button().is_some_and(|b| b.contains(q))
             || self.detail.is_some() && self.processes().contains(q) && q.y < TOP + 48.
         {
             return I::Pointer;

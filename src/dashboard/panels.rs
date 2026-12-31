@@ -462,7 +462,7 @@ impl App {
             ),
             (
                 format!("CPU   {}", temperature(s.cpu_temp)),
-                format!("GPU   {}", temperature(s.gpu.temp)),
+                format!("GPU   {}", temperature(self.log.gpu(s).temp)),
             ),
             (
                 task.map(|t| format!("Top CPU   {}", short(&t.name, 22)))

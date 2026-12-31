@@ -1,5 +1,6 @@
 mod alerts;
 mod api;
+mod builds;
 mod config;
 mod dashboard;
 mod desktop;
@@ -17,6 +18,16 @@ use metrics::SystemMetrics;
 
 fn main() -> iced::Result {
     let cli = Cli::parse();
+    if cli.measure_build.is_some() || !cli.compare_builds.is_empty() {
+        match builds::run(&cli) {
+            Ok(0) => return Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("Build measurement failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     if cli.replay.is_some() {
         // Archive launch must never inherit a configured API server or alerts.
         let runtime = RuntimeOptions::from_config_and_cli(

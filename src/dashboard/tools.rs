@@ -265,7 +265,19 @@ impl App {
                     ("E", "Arrange panels"),
                     ("T", "Transparency"),
                     ("A", "Gauge motion"),
-                    ("1 – 4", "Metric details"),
+                    (
+                        "1 – 4",
+                        if self
+                            .log
+                            .data
+                            .back()
+                            .is_some_and(|s| !s.other_gpus.is_empty())
+                        {
+                            "Details   ·   U next GPU"
+                        } else {
+                            "Metric details"
+                        },
+                    ),
                     ("/", "Find name or PID"),
                     ("I / G", "Inspect / app groups"),
                     ("J / W", "Ranked / watchlist"),

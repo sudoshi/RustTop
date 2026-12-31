@@ -64,7 +64,7 @@ After 1.0, evaluate read-only remote monitoring and a mobile companion, longer-t
 
 Keep the 0.4.1 dashboard as the visual reference. Preserve the dark surfaces, typography, gauge bands, restrained accents and default layout. Keep new views contextual and accessibility options opt-in.
 
-The 0.5.0 implementation is local. [Recorder measurements](docs/recorder-performance.md) compare it with the previous dashboard. The 0.5.1 checkpoint adds event report preview, explicit JSON export, name redaction and keyboard help. The 0.6.0 checkpoint adds private recording files, read-only replay and comparisons between two readings. The 0.7.0 checkpoint adds the process inspector, expandable parent groups, per-process rankings and session watchlists. The 0.8.0 checkpoint adds optional desktop notifications and a tray menu, saved layouts, accessible palettes and battery status.
+The 0.5.0 implementation is local. [Recorder measurements](docs/recorder-performance.md) compare it with the previous dashboard. The 0.5.1 checkpoint adds event report preview, explicit JSON export, name redaction and keyboard help. The 0.6.0 checkpoint adds private recording files, read-only replay and comparisons between two readings. The 0.7.0 checkpoint adds the process inspector, expandable parent groups, per-process rankings and session watchlists. The 0.8.0 checkpoint adds optional desktop notifications and a tray menu, saved layouts, accessible palettes and battery status. The 0.9.0 checkpoint adds [GPU selection and platform sensors](docs/gpu-support-matrix.md), local build comparisons and optional Linux container groups.
 
 ## How we will verify the first release
 

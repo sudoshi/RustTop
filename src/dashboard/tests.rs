@@ -104,6 +104,7 @@ fn scrolled_selection_follows_identity_across_sort_changes_and_pid_reuse() {
     let mut s = sample(500, 0.);
     s.tasks = (1..=50)
         .map(|pid| live::Process {
+            container: None,
             parent: None,
             key: (pid, 42),
             name: format!("test{pid}").into(),
@@ -162,6 +163,7 @@ mod ending {
         let mut a = app();
         let mut s = sample(500, 0.);
         s.tasks = vec![live::Process {
+            container: None,
             parent: None,
             key,
             name: "target".into(),
@@ -262,6 +264,7 @@ mod spikes {
 
     fn task(pid: u32, cpu: f32, memory: u64) -> live::Process {
         live::Process {
+            container: None,
             parent: None,
             key: (pid, 1),
             name: format!("Synthetic {pid}").into(),
@@ -742,6 +745,7 @@ mod inspector_flow {
 
     fn process(pid: u32, started: u64, parent: Option<Key>, cpu: f32) -> Process {
         Process {
+            container: None,
             key: (pid, started),
             parent,
             name: format!("Worker {pid}").into(),
@@ -780,6 +784,39 @@ mod inspector_flow {
     }
     fn send(a: &mut App, s: Arc<Sample>) {
         let _ = a.update(Msg::Reading(s));
+    }
+
+    #[test]
+    fn container_headers_expand_to_individual_identities_only() {
+        let mut s = (*family(500)).clone();
+        s.tasks[0].container = Some(12);
+        s.tasks[1].container = Some(12);
+        s.tasks[1].io = None;
+        s.tasks[2].container = Some(9);
+        let r = families::containers(&s, 0, Some((0, 12)));
+        assert_eq!(r.len(), 4);
+        assert_eq!(
+            (r[0].name.as_ref(), r[0].members, r[0].value),
+            ("Container 12", 2, Some(8.))
+        );
+        assert_eq!(r[1].key, (11, 2));
+        assert!(r[1].indented && !r[1].group());
+        assert!(r[3].group() && r[3].members == 1);
+        assert!(families::containers(&s, 2, None).iter().any(|r| r.partial));
+        let mut a = app();
+        send(&mut a, Arc::new(s));
+        key(&mut a, "g");
+        key(&mut a, "h");
+        named(&mut a, Named::Enter);
+        key(&mut a, "k");
+        assert!(a.end_target().is_none());
+        named(&mut a, Named::ArrowDown);
+        named(&mut a, Named::Enter);
+        key(&mut a, "v");
+        assert!(a.watches.get((11, 2)).is_some());
+        assert!(a.watches.get((0, 12)).is_none());
+        named(&mut a, Named::Enter);
+        assert_eq!(a.selected, Some((11, 2)));
     }
 
     #[test]
@@ -1170,5 +1207,95 @@ mod desktop_use {
         b.path = Some(dir.path().join("missing").join("prefs.json"));
         press(&mut b, "a");
         assert!(b.save_failed);
+    }
+}
+
+mod devices {
+    use super::*;
+    fn twin(ms: u64, a: Option<f32>, b: Option<f32>) -> Arc<Sample> {
+        let gpu = |id: &str, busy| live::Gpu {
+            id: id.into(),
+            name: "Twin".into(),
+            busy,
+            ..Default::default()
+        };
+        Arc::new(Sample {
+            gpu: gpu("pci:a", a),
+            other_gpus: vec![gpu("pci:b", b)],
+            ..sample(ms, 12.)
+        })
+    }
+
+    #[test]
+    fn switching_devices_keeps_averages_masks_and_overview_on_the_same_identity() {
+        let mut a = app();
+        for ms in (0..=10_000).step_by(500) {
+            let mut reading = twin(ms, Some(15.), Some(92.));
+            if ms == 5000 {
+                let s = Arc::make_mut(&mut reading);
+                std::mem::swap(&mut s.gpu, &mut s.other_gpus[0]);
+            }
+            let _ = a.update(Msg::Reading(reading));
+        }
+        assert_eq!(a.log.devices.selected, "pci:a");
+        assert_eq!(a.log.mean(10_000, 2, 10_000), Some(15.));
+        assert_eq!(a.log.events, [(2000, 2)]);
+        assert!(!a.log.high(2000, 2));
+        let _ = a.update(Msg::Key(keyboard::Key::Character("3".into())));
+        let q = a.device_button().unwrap().center();
+        let _ = a.update(Msg::Down(q));
+        assert_eq!(a.log.devices.selected, "pci:b");
+        assert_eq!(a.log.mean(10_000, 2, 10_000), Some(92.));
+        assert!(a.log.high(5000, 2) && a.log.high(5500, 2));
+        let mut points = vec![];
+        a.log
+            .overview
+            .trace(2, a.log.max_gap, |_, v, _| points.push(v));
+        assert!(!points.is_empty() && points.iter().all(|&v| v == 92.));
+        let temp = tempfile::tempdir().unwrap();
+        let path = archive::Recording::capture(&a.log)
+            .save(temp.path())
+            .unwrap();
+        a.enter_archive(&path, archive::Recording::load(&path).unwrap(), true);
+        assert_eq!(a.log.devices.selected, "pci:b");
+        let _ = a.update(Msg::Key(keyboard::Key::Character("u".into())));
+        assert_eq!(a.log.devices.selected, "pci:a");
+        a.event(false);
+        assert_eq!(a.log.devices.selected, "pci:b");
+        assert!(a.log.high(a.held(), 2) && a.end_target().is_none());
+    }
+
+    #[test]
+    fn high_load_cannot_move_between_cards_or_continue_through_missing_samples() {
+        let mut h = History::new(500);
+        for ms in (0..=4000).step_by(500) {
+            h.push(
+                twin(
+                    ms,
+                    (ms < 1500).then_some(91.),
+                    (ms >= 1500 && ms != 3000).then_some(99.),
+                ),
+                None,
+            );
+        }
+        assert!(h.events.is_empty());
+        h.switch_device(4000, 1);
+        let mut missing = twin(4500, Some(45.), None);
+        Arc::make_mut(&mut missing).other_gpus.clear();
+        h.push(missing, None);
+        assert_eq!(h.metric(h.get(4500), 2), None);
+        assert!(!h.high(4500, 2));
+        assert_eq!(h.gpu(h.get(4500)).temp, None);
+        for ms in (5000..=7000).step_by(500) {
+            h.push(twin(ms, Some(90.), Some(90.)), None);
+        }
+        assert_eq!(h.events, [(7000, 2)]);
+        assert_eq!(h.event_adapters(7000, 2), 3);
+        let mut duplicate = twin(8000, None, None);
+        Arc::make_mut(&mut duplicate).other_gpus[0].id = "pci:a".into();
+        h.push(duplicate, None);
+        assert!(archive::Recording::capture(&h)
+            .save(tempfile::tempdir().unwrap().path())
+            .is_err());
     }
 }

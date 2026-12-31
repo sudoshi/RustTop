@@ -18,6 +18,9 @@ pub struct Process {
     /// A PID alone cannot identify a parent after it exits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<Key>,
+    /// Local alias only. Older recordings carry no membership data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<u16>,
     pub name: Arc<str>,
     pub cpu: f32,
     pub memory: u64,
@@ -25,16 +28,7 @@ pub struct Process {
     pub io: Option<[u64; 2]>,
     pub net: Option<[u64; 2]>,
 }
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct Gpu {
-    pub name: String,
-    pub busy: Option<f32>,
-    pub temp: Option<f32>,
-    pub watts: Option<f32>,
-    pub fan: Option<u64>,
-    pub clock: Option<u64>,
-    pub vram: Option<(u64, u64)>,
-}
+pub use crate::metrics::gpu::Gpu;
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Charge {
     pub percent: u8,
@@ -62,6 +56,12 @@ pub struct Sample {
     pub physical: Option<usize>,
     pub mhz: u64,
     pub gpu: Gpu,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_gpus: Vec<Gpu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_clusters: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_temp: Option<f32>,
     pub cpu_temp: Option<f32>,
     pub disk_temp: Option<f32>,
     pub ram: f32,
@@ -83,6 +83,16 @@ pub struct Sample {
     pub archived: bool,
 }
 impl Sample {
+    pub fn gpus(&self) -> impl Iterator<Item = &Gpu> {
+        std::iter::once(&self.gpu).chain(&self.other_gpus)
+    }
+    pub fn device(&self, id: &str) -> Option<&Gpu> {
+        if self.gpu.id == id {
+            Some(&self.gpu)
+        } else {
+            self.other_gpus.iter().find(|g| g.id == id)
+        }
+    }
     pub fn metric(&self, i: usize) -> Option<f32> {
         match i {
             0 => Some(self.cpu),
@@ -186,7 +196,50 @@ fn disk_rates(d: sysinfo::DiskUsage, dt: Duration) -> Option<[u64; 2]> {
     Some([d.read_bytes, d.written_bytes].map(|n| crate::metrics::network::calculate_rate(n, dt)))
 }
 
+fn cpu_clusters() -> Option<[u32; 2]> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let out = std::process::Command::new("/usr/sbin/sysctl")
+            .args([
+                "-n",
+                "hw.perflevel0.name",
+                "hw.perflevel0.physicalcpu",
+                "hw.perflevel1.name",
+                "hw.perflevel1.physicalcpu",
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        parse_clusters(&String::from_utf8(out.stdout).ok()?)
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    None
+}
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+fn parse_clusters(value: &str) -> Option<[u32; 2]> {
+    let mut counts = [0; 2];
+    let mut lines = value.lines();
+    while let Some(name) = lines.next() {
+        let i = match name.trim() {
+            "Performance" => 0,
+            "Efficiency" => 1,
+            _ => return None,
+        };
+        counts[i] = lines.next()?.trim().parse().ok()?;
+    }
+    counts
+        .iter()
+        .all(|n| (1..=4096).contains(n))
+        .then_some(counts)
+}
+
 pub struct Collector {
+    clusters: Option<[u32; 2]>,
+    #[cfg(target_os = "linux")]
+    containers: Option<super::containers::Tracker>,
     sys: System,
     physical: Option<usize>,
     memory: MemoryMetrics,
@@ -205,6 +258,9 @@ impl Collector {
         let mut c = Self {
             sys: System::new(),
             physical: System::physical_core_count(),
+            clusters: cpu_clusters(),
+            #[cfg(target_os = "linux")]
+            containers: None,
             memory: MemoryMetrics::new(),
             battery: BatteryMetrics::new(),
             net: NetworkMetrics::new(),
@@ -247,7 +303,7 @@ impl Collector {
         self.processes();
         self.net.update();
         self.memory.update(&self.sys);
-        let activity = self.gpu.update_for_dashboard();
+        self.gpu.update();
         if self
             .slow
             .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
@@ -284,6 +340,7 @@ impl Collector {
                 super::families::parent_key(key, (id.as_u32(), parent.start_time()))
             });
             tasks.push(Process {
+                container: None,
                 key,
                 parent,
                 name,
@@ -293,6 +350,10 @@ impl Collector {
                 io,
                 net: self.traffic.rates.get(&key).copied(),
             });
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(tracker) = &mut self.containers {
+            tracker.update(&mut tasks, now);
         }
         self.names = names;
         tasks.sort_unstable_by_key(|p| p.key);
@@ -304,22 +365,6 @@ impl Collector {
             disks.iter().map(|d| d.read_rate).sum(),
             disks.iter().map(|d| d.write_rate).sum(),
         ];
-        let gpu = self
-            .gpu
-            .devices
-            .first()
-            .map(|g| Gpu {
-                name: g.name.clone(),
-                busy: activity
-                    .filter(|n| n.is_finite())
-                    .map(|n| n.clamp(0., 100.)),
-                temp: g.temperature_edge.or(g.temperature_junction),
-                watts: g.power_watts,
-                fan: g.fan_rpm,
-                clock: g.gpu_clock_mhz,
-                vram: (g.vram_total > 0).then_some((g.vram_used, g.vram_total)),
-            })
-            .unwrap_or_default();
         let temp = |keys: &[&str]| {
             self.sensors
                 .components
@@ -329,6 +374,15 @@ impl Collector {
                 .filter(|t| (0.0..=130.).contains(t))
                 .max_by(f32::total_cmp)
         };
+        let mut gpu = self.gpu.devices.first().cloned().unwrap_or_default();
+        // Only a single, identified Apple accelerator may use the SoC GPU sensors.
+        if cfg!(target_os = "macos")
+            && self.gpu.devices.len() == 1
+            && self.clusters.is_some()
+            && gpu.temp.is_none()
+        {
+            gpu.temp = temp(&["gpu mtr", "gpu die", "gpu temperature"]);
+        }
         let mut interfaces: Vec<_> = self
             .net
             .interfaces
@@ -352,7 +406,10 @@ impl Collector {
             physical: self.physical,
             mhz: self.sys.cpus().first().map_or(0, |p| p.frequency()),
             gpu,
-            cpu_temp: temp(&["cpu", "processor", "package id"]),
+            other_gpus: self.gpu.devices.iter().skip(1).cloned().collect(),
+            cpu_clusters: self.clusters,
+            system_temp: temp(&["acpi zone", "computer", "soc die"]),
+            cpu_temp: temp(&["cpu", "processor", "package id", "pacc mtr", "eacc mtr"]),
             disk_temp: temp(&["ssd", "nvme", "drive"]),
             ram: m.mem_usage_percent,
             total: m.total_mem,
@@ -380,10 +437,19 @@ impl Collector {
         }
     }
 }
-pub fn stream(period: Duration, gpu: bool, origin: Instant) -> mpsc::Receiver<Arc<Sample>> {
+pub(super) fn stream(
+    period: Duration,
+    gpu: bool,
+    origin: Instant,
+    #[cfg(target_os = "linux")] containers: Option<super::containers::Registry>,
+) -> mpsc::Receiver<Arc<Sample>> {
     let (mut tx, rx) = mpsc::channel(1);
     std::thread::spawn(move || {
         let mut c = Collector::new(gpu);
+        #[cfg(target_os = "linux")]
+        {
+            c.containers = containers.map(super::containers::Tracker::new);
+        }
         let mut deadline = Instant::now() + period.min(Duration::from_millis(500));
         while !tx.is_closed() {
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
@@ -408,6 +474,14 @@ pub fn stream(period: Duration, gpu: bool, origin: Instant) -> mpsc::Receiver<Ar
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clusters_use_provider_names_and_missing_topology_is_unknown() {
+        assert_eq!(
+            parse_clusters("Efficiency\n4\nPerformance\n8\n"),
+            Some([8, 4])
+        );
+        assert!(parse_clusters("Performance\n8\n").is_none());
+    }
     #[test]
     fn distinguishes_unreadable_disk_counters_from_a_measured_idle_interval() {
         let mut d = sysinfo::DiskUsage {

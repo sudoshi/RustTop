@@ -23,6 +23,18 @@ pub struct Cli {
     #[arg(long, value_name="FILE", conflicts_with_all=["api", "export_json", "export_csv", "record_history", "incident_bundle"])]
     pub replay: Option<PathBuf>,
 
+    /// Measure the command after -- and save a new aggregate JSON report.
+    #[arg(long, value_name="REPORT", requires="command", conflicts_with_all=["api", "replay", "export_json", "export_csv", "record_history", "incident_bundle", "compare_builds"])]
+    pub measure_build: Option<PathBuf>,
+
+    /// Compare two build reports offline and print JSON.
+    #[arg(long, num_args=2, value_names=["BASELINE","CANDIDATE"], conflicts_with_all=["api", "replay", "export_json", "export_csv", "record_history", "incident_bundle"])]
+    pub compare_builds: Vec<PathBuf>,
+
+    /// Executable and arguments for --measure-build. No shell is implied.
+    #[arg(last=true, requires="measure_build", num_args=1..)]
+    pub command: Vec<std::ffi::OsString>,
+
     /// Open the dashboard in Mini mode.
     #[arg(long)]
     pub mini: bool,
@@ -38,6 +50,11 @@ pub struct Cli {
     /// Refresh interval in milliseconds.
     #[arg(long, value_name = "MS")]
     pub interval: Option<u64>,
+
+    /// Group processes by recognized Linux container cgroups in the live inspector.
+    #[cfg(target_os = "linux")]
+    #[arg(long, conflicts_with_all=["api", "replay", "export_json", "export_csv", "record_history", "incident_bundle", "measure_build", "compare_builds"])]
+    pub containers: bool,
 
     /// Disable GPU collection.
     #[arg(long)]
